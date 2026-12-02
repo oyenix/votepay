@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     def allowed_origins(self) -> list[str]:
         origins = [self.frontend_url]
         if not self.is_production:
-            origins += ["http://localhost:3000", "http://127.0.0.1:3000"]
+            origins += ["http://localhost:3000", "http://127.0.0.1:3000", "https://votepay.vercel.app"]
         return origins
 
 
