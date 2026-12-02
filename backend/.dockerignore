@@ -1,0 +1,19 @@
+# File: backend/.dockerignore
+.env
+.env.*
+!.env.example
+venv/
+.venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.git/
+.gitignore
+.vscode/
+.idea/
+*.log
+Dockerfile
+docker-compose.yml

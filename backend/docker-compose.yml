@@ -1,0 +1,9 @@
+# File: backend/docker-compose.yml
+# Run locally:  docker compose up --build
+services:
+  api:
+    build: .
+    env_file: .env
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
