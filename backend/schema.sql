@@ -96,8 +96,8 @@ CREATE INDEX idx_candidates_campaign ON candidates (campaign_id);
 -- ─────────────────────────────────────────────────────────────────────────────
 CREATE TABLE vote_transactions (
     id                      UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    tx_ref                  TEXT NOT NULL UNIQUE,   -- sent to Flutterwave; used for idempotency
-    flw_transaction_id      TEXT,                   -- returned by Flutterwave after payment
+    tx_ref                  TEXT NOT NULL UNIQUE,   -- sent to Bachs as the checkout reference; used for idempotency
+    flw_transaction_id      TEXT,                   -- Bachs charge id (column name kept from the Bachs days)
     campaign_id             UUID NOT NULL REFERENCES campaigns (id) ON DELETE RESTRICT,
     candidate_id            UUID NOT NULL REFERENCES candidates (id) ON DELETE RESTRICT,
     voter_email             TEXT NOT NULL,

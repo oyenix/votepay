@@ -10,7 +10,7 @@ npm install
 npm run dev                  # http://localhost:3000
 ```
 
-Set the backend's `FRONTEND_URL` to this app's URL. CORS and the Flutterwave redirect
+Set the backend's `FRONTEND_URL` to this app's URL. CORS and the Bachs redirect
 (`/vote/callback?tx_ref=…`) both depend on it.
 
 ## Pages
@@ -34,7 +34,7 @@ Set the backend's `FRONTEND_URL` to this app's URL. CORS and the Flutterwave red
 app/            routes ((public), (auth), dashboard)
 components/     shared UI (ui.tsx, Navbar, Footer, VoteModal, ResultsView, AuthShell, Toast)
 lib/            api client, auth context, hooks, formatting, types
-public/logo.png used by the Flutterwave payment page
+public/logo.png used by the Bachs payment page
 ```
 
 ## Notes

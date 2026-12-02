@@ -33,7 +33,7 @@ app = FastAPI(
     title="VotePay API",
     description=(
         "Nigerian payment-gated voting platform. "
-        "Voters pay via Flutterwave; votes are credited only after payment confirmation."
+        "Voters pay via Bachs; votes are credited only after payment confirmation."
     ),
     version="1.0.0",
     docs_url="/docs" if not settings.is_production else None,

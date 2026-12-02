@@ -4,7 +4,7 @@
 
 VotePay is a Nigerian platform for running **paid voting contests**: pageants, award nights, school and SUG elections, talent shows, "Face of the Faculty", and anything else where people vote by paying.
 
-Organizers create a campaign and add the positions and candidates. Voters pick a candidate, choose how many votes to buy, and pay with Flutterwave (card, bank transfer, USSD or bank account). **A vote only counts after the payment is confirmed**, so the leaderboard can always be trusted.
+Organizers create a campaign and add the positions and candidates. Voters pick a candidate, choose how many votes to buy, and pay with Bachs (card, bank transfer, USSD or bank account). **A vote only counts after the payment is confirmed**, so the leaderboard can always be trusted.
 
 ---
 
@@ -39,7 +39,7 @@ Most paid contests in Nigeria today run like this:
 
 That process is slow, easy to fake (edited receipts), hard to audit, and it starts arguments about the final count.
 
-VotePay replaces all of that. Payments go through Flutterwave, VotePay checks each one directly with Flutterwave, and votes are added to the count automatically. Anyone can watch the live results.
+VotePay replaces all of that. Payments go through Bachs, VotePay checks each one directly with Bachs, and votes are added to the count automatically. Anyone can watch the live results.
 
 ---
 
@@ -60,7 +60,7 @@ VotePay replaces all of that. Payments go through Flutterwave, VotePay checks ea
                                     8. Taps "Vote for Adaeze"
                                     9. Picks how many votes (1–100)
                                    10. Enters name + email
-                                   11. Pays on Flutterwave
+                                   11. Pays on Bachs
                                    12. Comes back to VotePay
                                        → "Your votes are in! 🎉"
  13. Watches votes and earnings
@@ -88,7 +88,7 @@ Voters **don't need an account**. Only organizers sign up.
 - Browse live and ended campaigns, with search
 - A campaign page with every position and candidate, ranked by votes
 - Buy 1 to 100 votes in a single payment
-- Pay with card, bank transfer, USSD or bank account through Flutterwave
+- Pay with card, bank transfer, USSD or bank account through Bachs
 - A confirmation screen after payment showing the amount, number of votes and payment reference
 - Live results that refresh every 10 seconds, with a list view and a chart view
 
@@ -138,8 +138,8 @@ All money is stored in **kobo** (₦1 = 100 kobo) as whole numbers, so there are
 | Database | **PostgreSQL** on **Supabase** | Reliable SQL database with triggers |
 | DB driver | **asyncpg** | Async PostgreSQL access |
 | Auth | **JWT** (python-jose) + **bcrypt** (passlib) | Stateless login tokens and safe password hashing |
-| Payments | **Flutterwave** | Nigeria's main payment gateway (card, transfer, USSD) |
-| HTTP client | **httpx** | Calls the Flutterwave API |
+| Payments | **Bachs** | Nigeria's main payment gateway (card, transfer, USSD) |
+| HTTP client | **httpx** | Calls the Bachs API |
 
 ---
 
@@ -157,10 +157,10 @@ votepay/
 │   │   │   ├── auth.py          ← /auth/register, /auth/login, /auth/me
 │   │   │   ├── campaigns.py     ← Campaigns, positions, candidates, results
 │   │   │   ├── votes.py         ← /votes/initiate, /votes/status/{tx_ref}
-│   │   │   └── webhooks.py      ← /webhooks/flutterwave
+│   │   │   └── webhooks.py      ← /webhooks/Bachs
 │   │   ├── schemas/             ← Request/response shapes (Pydantic)
 │   │   └── services/
-│   │       ├── flutterwave.py   ← Create payment links, verify payments
+│   │       ├── Bachs.py   ← Create payment links, verify payments
 │   │       └── campaign_service.py ← Builds live results
 │   ├── schema.sql               ← Full database setup (run once)
 │   ├── requirements.txt
@@ -189,7 +189,7 @@ votepay/
     │   ├── format.ts            ← ₦ money, dates, initials
     │   ├── hooks.ts             ← Data loading + polling
     │   └── types.ts             ← TypeScript types matching the API
-    ├── public/logo.png          ← Shown on the Flutterwave payment page
+    ├── public/logo.png          ← Shown on the Bachs payment page
     ├── tailwind.config.ts       ← Colours, fonts, shadows
     └── .env.example
 ```
@@ -202,7 +202,7 @@ votepay/
 - **Python 3.12**
 - **Node.js 20+** and npm
 - A free **Supabase** project (for PostgreSQL)
-- A **Flutterwave** account (test mode keys are fine for development)
+- A **Bachs** account (test mode keys are fine for development)
 
 ### Step 1: Set up the database
 1. Create a project on [supabase.com](https://supabase.com).
@@ -236,8 +236,8 @@ Open **http://localhost:3000** 🎉
 ### Step 4: Try the full flow
 1. Click **Start a campaign** and register.
 2. Create a campaign, add a position and a candidate, then click **Go live**.
-3. Open the public link, vote, and pay with a [Flutterwave test card](https://developer.flutterwave.com/docs/integration-guides/testing-helpers).
-4. For payments to be confirmed on your laptop, Flutterwave must be able to reach your webhook. Expose your backend with a tunnel such as `ngrok http 8000`, then set the webhook URL in the Flutterwave dashboard to `https://<your-tunnel>/webhooks/flutterwave`.
+3. Open the public link, vote, and pay with a [Bachs test card](https://developer.Bachs.com/docs/integration-guides/testing-helpers).
+4. For payments to be confirmed on your laptop, Bachs must be able to reach your webhook. Expose your backend with a tunnel such as `ngrok http 8000`, then set the webhook URL in the Bachs dashboard to `https://<your-tunnel>/webhooks/Bachs`.
 
 ---
 
@@ -253,10 +253,10 @@ Open **http://localhost:3000** 🎉
 | `JWT_SECRET` | Secret used to sign login tokens. Use a long random string. | `openssl rand -hex 32` |
 | `JWT_ALGORITHM` | Token signing algorithm | `HS256` |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | How long a login lasts | `60` |
-| `FLUTTERWAVE_PUBLIC_KEY` | From the Flutterwave dashboard | `FLWPUBK-…` |
-| `FLUTTERWAVE_SECRET_KEY` | From the Flutterwave dashboard (keep secret) | `FLWSECK-…` |
-| `FLUTTERWAVE_ENCRYPTION_KEY` | From the Flutterwave dashboard | `…` |
-| `FLUTTERWAVE_WEBHOOK_SECRET` | The "secret hash" you set in Flutterwave's webhook settings | `my-webhook-hash` |
+| `Bachs_PUBLIC_KEY` | From the Bachs dashboard | `FLWPUBK-…` |
+| `Bachs_SECRET_KEY` | From the Bachs dashboard (keep secret) | `FLWSECK-…` |
+| `Bachs_ENCRYPTION_KEY` | From the Bachs dashboard | `…` |
+| `Bachs_WEBHOOK_SECRET` | The "secret hash" you set in Bachs's webhook settings | `my-webhook-hash` |
 | `APP_ENV` | `development` or `production`. Production hides `/docs`. | `development` |
 | `BASE_URL` | Where the API lives | `https://api.votepay.ng` |
 | `FRONTEND_URL` | Where the website lives. Used for CORS and the payment return link. | `https://votepay.ng` |
@@ -298,13 +298,13 @@ Base URL: your backend (e.g. `http://localhost:8000`). All bodies are JSON.
 ### Votes
 | Method | Path | What it does |
 |---|---|---|
-| `POST` | `/votes/initiate` | Start a vote purchase. Body: `campaign_id, candidate_id, vote_quantity (1–100), voter_name, voter_email, voter_phone?`. Returns `tx_ref` and a Flutterwave `payment_link`. |
+| `POST` | `/votes/initiate` | Start a vote purchase. Body: `campaign_id, candidate_id, vote_quantity (1–100), voter_name, voter_email, voter_phone?`. Returns `tx_ref` and a Bachs `payment_link`. |
 | `GET` | `/votes/status/{tx_ref}` | Check a payment's status: `pending`, `successful`, `failed` or `refunded` |
 
 ### Webhooks and health
 | Method | Path | What it does |
 |---|---|---|
-| `POST` | `/webhooks/flutterwave` | Flutterwave calls this when a payment completes. Not for browsers. |
+| `POST` | `/webhooks/Bachs` | Bachs calls this when a payment completes. Not for browsers. |
 | `GET` | `/health` | Returns `{"status":"ok"}` |
 
 Errors come back as `{"detail": "message"}`.
@@ -343,7 +343,7 @@ Because both happen in one transaction, the vote count and the money can never g
 ## 12. The payment flow, step by step
 
 ```
-Voter's browser          VotePay API              Flutterwave            Database
+Voter's browser          VotePay API              Bachs            Database
 ───────────────          ───────────              ───────────            ────────
 Click "Pay ₦500"
    │  POST /votes/initiate
@@ -355,15 +355,15 @@ Click "Pay ₦500"
    │                         ask for payment link ──► create checkout
    │  ◄────────────────────  payment_link + tx_ref ◄──
    │
-   ├── redirect to Flutterwave ───────────────────► voter pays
+   ├── redirect to Bachs ───────────────────► voter pays
    │                                                     │
-   │                         POST /webhooks/flutterwave ◄┘
+   │                         POST /webhooks/Bachs ◄┘
    │                         check secret hash
-   │                         re-verify with Flutterwave API
+   │                         re-verify with Bachs API
    │                         (amount + currency must match)
    │                         mark "successful" ─────────────────────────► triggers add votes
    │                                                                       + earnings
-   │  ◄── Flutterwave sends voter back to /vote/callback?tx_ref=…
+   │  ◄── Bachs sends voter back to /vote/callback?tx_ref=…
    │
    │  GET /votes/status/{tx_ref}  (every 3s, for up to 2 minutes)
    ├──────────────────────►
@@ -373,8 +373,8 @@ Click "Pay ₦500"
 ```
 
 Key points:
-- A vote is added **only** from the webhook, after VotePay has checked the payment with Flutterwave itself. Visiting the callback page on its own does nothing.
-- If Flutterwave sends the same webhook twice, the second one is ignored, so votes are never double-counted.
+- A vote is added **only** from the webhook, after VotePay has checked the payment with Bachs itself. Visiting the callback page on its own does nothing.
+- If Bachs sends the same webhook twice, the second one is ignored, so votes are never double-counted.
 - If the amount doesn't match, the payment is marked `failed` and no votes are added.
 
 ---
@@ -384,7 +384,7 @@ Key points:
 - **Passwords** are hashed with bcrypt and never stored in plain text.
 - **Login** uses signed JWT tokens that expire (60 minutes by default).
 - **Prices are set on the server**, so voters can't change what they pay.
-- **Webhooks are verified** with Flutterwave's `verif-hash` header, and every payment is then re-checked against Flutterwave's API.
+- **Webhooks are verified** with Bachs's `verif-hash` header, and every payment is then re-checked against Bachs's API.
 - **Organizer-only actions** (editing campaigns, adding candidates, seeing earnings) check that you own the campaign.
 - **CORS** only allows the configured `FRONTEND_URL`.
 - **API docs** (`/docs`) are switched off when `APP_ENV=production`.
@@ -401,8 +401,8 @@ Key points:
 
 After deploying:
 1. Set `FRONTEND_URL` in the backend to the Vercel URL, otherwise browsers will get CORS errors.
-2. In the Flutterwave dashboard, set the webhook URL to `https://<your-api>/webhooks/flutterwave` and the secret hash to match `FLUTTERWAVE_WEBHOOK_SECRET`.
-3. Switch Flutterwave from **test** to **live** keys when you're ready for real money.
+2. In the Bachs dashboard, set the webhook URL to `https://<your-api>/webhooks/Bachs` and the secret hash to match `Bachs_WEBHOOK_SECRET`.
+3. Switch Bachs from **test** to **live** keys when you're ready for real money.
 
 ---
 
@@ -412,7 +412,7 @@ After deploying:
 |---|---|---|
 | Public campaign page needs no login | ⚠️ Backend fix needed | `GET /campaigns/{id}` currently rejects visitors with no token. The frontend works around this by rebuilding the page from the list and results endpoints, but candidate photos and bios are missing until the backend allows anonymous access. |
 | "My campaigns" endpoint | 🔜 Planned | The dashboard currently loads up to 200 campaigns and filters for yours. |
-| Withdrawals | 🔜 Planned | The table exists; the API endpoint and Flutterwave payout are still to build. |
+| Withdrawals | 🔜 Planned | The table exists; the API endpoint and Bachs payout are still to build. |
 | Edit or delete positions and candidates | 🔜 Planned | They can only be added for now. |
 | Change price after creation | ❌ Not allowed | Keeps things fair for people who have already voted. |
 | Photo upload | 🔜 Planned | Candidates use an image link for now. |
@@ -430,10 +430,10 @@ After deploying:
 | **Candidate** | A person you can vote for in a position |
 | **Kobo** | 1/100 of a naira. All money is stored in kobo. |
 | **tx_ref** | VotePay's unique payment reference, e.g. `VPAY-3F9A…` |
-| **Webhook** | A message Flutterwave's servers send to VotePay when a payment finishes |
+| **Webhook** | A message Bachs's servers send to VotePay when a payment finishes |
 | **JWT** | The login token the website keeps after you sign in |
 | **Platform fee** | VotePay's 10% share of each payment |
 
 ---
 
-Made in Nigeria 🇳🇬 · Payments secured by Flutterwave
+Made in Nigeria 🇳🇬 · Payments secured by Bachs
