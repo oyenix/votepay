@@ -41,9 +41,12 @@ class Settings(BaseSettings):
 
     @property
     def allowed_origins(self) -> list[str]:
-        origins = [self.frontend_url]
+        # FRONTEND_URL may hold several sites separated by commas
+        # (e.g. "https://votepay.vercel.app,https://votepay.ng"). A trailing "/"
+        # would never match the browser's Origin header, so it is stripped.
+        origins = [u.strip().rstrip("/") for u in self.frontend_url.split(",") if u.strip()]
         if not self.is_production:
-            origins += ["http://localhost:3000", "http://127.0.0.1:3000", "https://votepay.vercel.app"]
+            origins += ["http://localhost:3000", "http://127.0.0.1:3000"]
         return origins
 
 
