@@ -4,9 +4,9 @@
 Flow:
 1. ``GET  /banks``                          → bank list for the form
 2. ``POST /banks/resolve``                  → confirm the account holder's name
-3. ``POST /campaigns/{id}/withdrawals``     → reserve the money and start a Flutterwave transfer
-4. Flutterwave posts ``transfer.completed`` to ``/webhooks/flutterwave``, which marks the
-   withdrawal ``completed`` or, if the transfer failed, ``failed`` and puts the money back.
+3. ``POST /campaigns/{id}/withdrawals``     → reserve the money and start a Bachs payout
+4. Bachs posts ``payout.paid`` / ``payout.failed`` to ``/webhooks/bachs``, which marks the
+   withdrawal ``completed`` or, if the payout failed, ``failed`` and puts the money back.
 """
 
 import logging
@@ -24,8 +24,8 @@ from app.schemas.withdrawal import (
     WithdrawalCreate,
     WithdrawalOut,
 )
-from app.services.flutterwave import (
-    FlutterwaveError,
+from app.services.bachs import (
+    BachsError,
     initiate_transfer,
     list_banks,
     resolve_account,
@@ -43,7 +43,7 @@ REFERENCE_PREFIX = "VPW-"
 # ─────────────────────────────────────────────────────────────────────────────
 
 def withdrawal_reference(withdrawal_id: str) -> str:
-    """Flutterwave transfer reference for a withdrawal (letters, digits and '-')."""
+    """Bachs payout reference for a withdrawal (letters, digits and '-')."""
     return REFERENCE_PREFIX + UUID(str(withdrawal_id)).hex.upper()
 
 
@@ -60,7 +60,7 @@ def withdrawal_id_from_reference(reference: str) -> str | None:
 async def _bank_names() -> dict[str, str]:
     try:
         return {b["code"]: b["name"] for b in await list_banks()}
-    except FlutterwaveError:
+    except BachsError:
         return {}
 
 
@@ -99,7 +99,7 @@ async def _assert_organizer(conn, campaign_id: str, user_id: str) -> None:
 async def get_banks(current_user: CurrentUser) -> list[BankOut]:
     try:
         return [BankOut(**b) for b in await list_banks()]
-    except FlutterwaveError as exc:
+    except BachsError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
 
 
@@ -111,7 +111,7 @@ async def get_banks(current_user: CurrentUser) -> list[BankOut]:
 async def post_resolve_account(body: ResolveAccountRequest, current_user: CurrentUser) -> ResolveAccountResponse:
     try:
         name = await resolve_account(account_number=body.account_number, bank_code=body.bank_code)
-    except FlutterwaveError as exc:
+    except BachsError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
     return ResolveAccountResponse(account_name=name)
 
@@ -147,12 +147,12 @@ async def create_withdrawal(
     conn: DbConn,
     current_user: CurrentUser,
 ) -> WithdrawalOut:
-    """Reserve the amount, then ask Flutterwave to send it.
+    """Reserve the amount, then ask Bachs to send it.
 
     The amount is deducted from the available balance straight away (by raising
     ``organizer_withdrawn_kobo``) inside a row lock, so two requests at the same
-    time can never withdraw the same money twice. If Flutterwave rejects the
-    transfer, the amount is put back.
+    time can never withdraw the same money twice. If Bachs rejects the
+    payout, the amount is put back.
     """
     user_id = str(current_user["id"])
     amount_kobo = int(body.amount_naira * 100)
@@ -165,7 +165,7 @@ async def create_withdrawal(
     # Never trust a name typed by the client: confirm it with the bank.
     try:
         account_name = await resolve_account(account_number=body.account_number, bank_code=body.bank_code)
-    except FlutterwaveError as exc:
+    except BachsError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
 
     withdrawal_id = str(uuid4())
@@ -209,14 +209,14 @@ async def create_withdrawal(
 
     # ── 2. Start the transfer ────────────────────────────────────────────────
     try:
-        flw_id = await initiate_transfer(
+        payout_id = await initiate_transfer(
             reference=withdrawal_reference(withdrawal_id),
             amount_naira=amount_kobo / 100,
             bank_code=body.bank_code,
             account_number=body.account_number,
-            narration=f"VotePay payout: {campaign['title']}",
+            narration="VotePay payout",  # banks show only the first ~15 characters
         )
-    except FlutterwaveError as exc:
+    except BachsError as exc:
         # Transfer never started: mark failed and give the money back.
         async with conn.transaction():
             await conn.execute(
@@ -231,11 +231,11 @@ async def create_withdrawal(
 
     row = await conn.fetchrow(
         """
-        UPDATE withdrawals SET status = 'processing', flw_transfer_id = $1
+        UPDATE withdrawals SET status = 'processing', flw_transfer_id = $1  -- column keeps its old name; holds the Bachs payout id
         WHERE id = $2 AND status = 'pending'
         RETURNING *
         """,
-        flw_id, withdrawal_id,
+        payout_id, withdrawal_id,
     )
     if row is None:  # webhook already finished it
         row = await conn.fetchrow("SELECT * FROM withdrawals WHERE id = $1", withdrawal_id)

@@ -1,3 +1,4 @@
+# File: backend/app/config.py
 """Application configuration loaded from environment variables."""
 
 from functools import lru_cache
@@ -21,11 +22,10 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
 
-    # ── Flutterwave ───────────────────────────────────────────────────────────
-    flutterwave_public_key: str
-    flutterwave_secret_key: str
-    flutterwave_encryption_key: str
-    flutterwave_webhook_secret: str
+    # ── Bachs (payments + payouts) ────────────────────────────────────────────
+    bachs_secret_key: str            # sk_sandbox_... for testing, live key in production
+    bachs_webhook_secret: str        # signing secret of your webhook endpoint (Bachs dashboard → Webhooks)
+    bachs_api_url: str = ""          # optional override; picked from the key prefix when empty
 
     # ── App ───────────────────────────────────────────────────────────────────
     app_env: str = "development"

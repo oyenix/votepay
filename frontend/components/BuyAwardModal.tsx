@@ -187,7 +187,7 @@ export function BuyAwardModal({ award, campaignTitle, onClose }: Props) {
         </button>
         <p className="flex items-start justify-center gap-1.5 text-center text-xs text-muted">
           <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          Secured by Flutterwave. The award is yours as soon as your payment is confirmed.
+          Secured by Bachs. The award is yours as soon as your payment is confirmed.
         </p>
       </form>
     </Modal>

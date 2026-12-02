@@ -54,7 +54,7 @@ export function Footer() {
       </div>
       <div className="border-t border-white/10">
         <div className="container-x flex flex-col gap-2 py-6 text-sm text-white/50 md:flex-row md:items-center md:justify-between">
-          <p>© 2026 VotePay. Payments secured by Flutterwave.</p>
+          <p>© 2026 VotePay. Payments secured by Bachs.</p>
           <p>Made in Nigeria 🇳🇬</p>
         </div>
       </div>

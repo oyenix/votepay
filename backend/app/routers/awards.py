@@ -7,7 +7,7 @@ pay for it wins it, and the name they typed becomes the winner.
 How double-buying is prevented:
 1. Clicking Buy puts a 15-minute hold on the award (a ``pending`` purchase with
    ``expires_at``). While that hold is active nobody else can start paying.
-2. The Flutterwave checkout link itself expires after 15 minutes.
+2. The Bachs checkout link itself expires after 15 minutes.
 3. If a payment still arrives after someone else has already won (very rare,
    e.g. a delayed bank transfer), the webhook refunds it automatically.
 """
@@ -29,7 +29,7 @@ from app.schemas.award import (
     AwardOut,
     AwardPurchaseStatus,
 )
-from app.services.flutterwave import initiate_payment
+from app.services.bachs import BachsError, clean_ref, initiate_payment
 
 router = APIRouter()
 
@@ -182,9 +182,10 @@ async def buy_award(award_id: str, body: AwardBuyRequest, conn: DbConn) -> Award
             customer_phone=body.buyer_phone,
             description=f"Award: {award['title']} for {body.winner_name}",
             redirect_path="/award/callback",
+            cancel_path=f"/c/{award['campaign_id']}",
             session_minutes=HOLD_MINUTES,
         )
-    except RuntimeError as exc:
+    except BachsError as exc:
         # Release the hold so the next person can try.
         await conn.execute("UPDATE award_purchases SET status = 'failed', note = $1 WHERE tx_ref = $2", str(exc), tx_ref)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Couldn't start the payment. Please try again.")
@@ -205,6 +206,7 @@ async def buy_award(award_id: str, body: AwardBuyRequest, conn: DbConn) -> Award
     summary="Poll the status of an award purchase",
 )
 async def award_purchase_status(tx_ref: str, conn: DbConn) -> AwardPurchaseStatus:
+    tx_ref = clean_ref(tx_ref)
     row = await conn.fetchrow(
         """
         SELECT p.tx_ref, p.status, p.winner_name, p.amount_kobo, p.campaign_id, p.note, a.title

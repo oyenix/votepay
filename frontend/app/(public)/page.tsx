@@ -60,7 +60,7 @@ const TRUST = [
   {
     icon: ShieldCheck,
     title: "Payment-verified votes",
-    text: "A vote is only counted after Flutterwave confirms the payment. No payment, no vote.",
+    text: "A vote is only counted after Bachs confirms the payment. No payment, no vote.",
     bg: "bg-brand",
   },
   {
@@ -80,9 +80,9 @@ const TRUST = [
 const FAQ = [
   {
     q: "How do voters pay?",
-    a: "Voters pay through Flutterwave using card, bank transfer, USSD or bank account. They don't need a VotePay account.",
+    a: "Voters pay through Bachs using card or bank transfer. They don't need a VotePay account.",
   },
-  { q: "When is my vote counted?", a: "As soon as Flutterwave confirms your payment. This usually takes a few seconds." },
+  { q: "When is my vote counted?", a: "As soon as Bachs confirms your payment. This usually takes a few seconds." },
   {
     q: "Can I buy more than one vote?",
     a: "Yes. You can buy between 1 and 100 votes for a candidate in a single payment.",
@@ -114,7 +114,7 @@ export default function LandingPage() {
             </h1>
             <p className="mt-7 max-w-xl text-lg font-medium text-ink/75">
               VotePay lets you run paid voting campaigns for pageants, awards, school elections and talent shows. Voters
-              pay securely with Flutterwave, and every vote is counted only after the payment is confirmed.
+              pay securely with Bachs, and every vote is counted only after the payment is confirmed.
             </p>
             <div className="mt-9 flex flex-col gap-4 sm:flex-row">
               <Link href="/register" className="btn btn-primary h-14 px-7 text-base">
@@ -126,7 +126,7 @@ export default function LandingPage() {
             </div>
             <p className="mt-7 flex flex-wrap items-center gap-2 text-sm font-semibold text-muted">
               <Zap className="h-4 w-4 fill-gold text-ink" />
-              Card · Bank transfer · USSD · Bank account — powered by Flutterwave
+              Card · Bank transfer — powered by Bachs
             </p>
           </div>
 
@@ -200,7 +200,7 @@ export default function LandingPage() {
             <h2 className="h2 mt-5">Run your contest. We handle the money.</h2>
             <p className="mt-5 text-lg font-medium text-white/85">
               No spreadsheets, no screenshots of transfer receipts, no arguments about the count. VotePay collects every
-              payment, confirms it with Flutterwave, and credits the vote automatically.
+              payment, confirms it with Bachs, and credits the vote automatically.
             </p>
             <ul className="mt-7 space-y-3">
               {CHECKLIST.map((c) => (

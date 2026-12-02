@@ -208,7 +208,7 @@ export function VoteModal({ open, onClose, candidate, postTitle, campaignTitle, 
         </button>
         <p className="flex items-start justify-center gap-1.5 text-center text-xs text-muted">
           <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          Secured by Flutterwave. Your vote is counted after your payment is confirmed.
+          Secured by Bachs. Your vote is counted after your payment is confirmed.
         </p>
       </form>
     </Modal>

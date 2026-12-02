@@ -7,7 +7,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "VotePay — Pay to vote, count every naira",
   description:
-    "VotePay lets you run paid voting campaigns for pageants, awards, school elections and talent shows. Voters pay securely with Flutterwave.",
+    "VotePay lets you run paid voting campaigns for pageants, awards, school elections and talent shows. Voters pay securely with Bachs.",
 };
 
 export const viewport: Viewport = {

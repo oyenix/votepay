@@ -14,7 +14,7 @@ from app.schemas.vote import (
     VoteInitiateRequest,
     VoteInitiateResponse,
 )
-from app.services.flutterwave import initiate_payment
+from app.services.bachs import BachsError, clean_ref, initiate_payment
 
 router = APIRouter()
 
@@ -23,13 +23,13 @@ router = APIRouter()
     "/initiate",
     response_model=VoteInitiateResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Initiate a vote purchase via Flutterwave",
+    summary="Initiate a vote purchase via Bachs",
 )
 async def initiate_vote(
     body: VoteInitiateRequest,
     conn: DbConn,
 ) -> VoteInitiateResponse:
-    """Create a pending vote transaction and return a Flutterwave payment link.
+    """Create a pending vote transaction and return a Bachs checkout link.
 
     Workflow:
     1. Validate that the campaign is active and the candidate belongs to it.
@@ -37,10 +37,10 @@ async def initiate_vote(
     3. Split platform fee (10%) and organizer share (90%) — stored on the transaction
        row for idempotent reconciliation in the webhook.
     4. Insert a ``pending`` transaction row.
-    5. Call Flutterwave to create a hosted payment link and return it.
+    5. Ask Bachs for a hosted checkout link and return it.
 
     The client should redirect the voter to ``payment_link``. After payment,
-    Flutterwave posts to ``/webhooks/flutterwave``, which credits the votes.
+    Bachs posts ``collection.succeeded`` to ``/webhooks/bachs``, which credits the votes.
     """
     settings = get_settings()
 
@@ -106,15 +106,26 @@ async def initiate_vote(
         organizer_amount_kobo,
     )
 
-    # ── 5. Get Flutterwave payment link ───────────────────────────────────────
-    payment_link = await initiate_payment(
-        tx_ref=tx_ref,
-        amount_naira=float(amount_naira),
-        customer_email=body.voter_email,
-        customer_name=body.voter_name,
-        customer_phone=body.voter_phone,
-        description=f"Vote for {candidate['name']} — {body.vote_quantity} vote(s)",
-    )
+    # ── 5. Get Bachs checkout link ────────────────────────────────────────────
+    try:
+        payment_link = await initiate_payment(
+            tx_ref=tx_ref,
+            amount_naira=float(amount_naira),
+            customer_email=body.voter_email,
+            customer_name=body.voter_name,
+            customer_phone=body.voter_phone,
+            description=f"Vote for {candidate['name']} — {body.vote_quantity} vote(s)",
+            cancel_path=f"/c/{body.campaign_id}",
+        )
+    except BachsError as exc:
+        await conn.execute(
+            "UPDATE vote_transactions SET status = 'failed' WHERE tx_ref = $1 AND status = 'pending'",
+            tx_ref,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Couldn't start the payment: {exc}",
+        )
 
     return VoteInitiateResponse(
         tx_ref=tx_ref,
@@ -134,9 +145,10 @@ async def initiate_vote(
 async def get_vote_status(tx_ref: str, conn: DbConn) -> TransactionStatusOut:
     """Return the current processing status of a vote transaction.
 
-    Clients may poll this endpoint while waiting for the Flutterwave webhook
+    Clients may poll this endpoint while waiting for the Bachs webhook
     to confirm payment.  Returns ``404`` if the reference is unknown.
     """
+    tx_ref = clean_ref(tx_ref)
     row = await conn.fetchrow(
         """
         SELECT tx_ref, status, vote_quantity, candidate_id, campaign_id, amount_kobo
