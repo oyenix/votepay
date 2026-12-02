@@ -77,6 +77,7 @@ class CampaignCreate(BaseModel):
     description: str | None = Field(None, max_length=2000)
     campaign_type: Literal["voting", "awards"] = "voting"
     vote_price_naira: Decimal | None = Field(None, gt=0, decimal_places=2, examples=["100.00"])
+    cover_image_url: str | None = Field(None, max_length=2048)
     starts_at: datetime | None = None
     ends_at: datetime | None = None
 
@@ -98,6 +99,7 @@ class CampaignUpdate(BaseModel):
     title: str | None = Field(None, min_length=3, max_length=200)
     description: str | None = None
     status: str | None = Field(None, pattern="^(draft|active|paused|ended)$")
+    cover_image_url: str | None = Field(None, max_length=2048)  # "" removes the cover
     starts_at: datetime | None = None
     ends_at: datetime | None = None
 
@@ -112,6 +114,7 @@ class CampaignOut(BaseModel):
     vote_price_kobo: int
     vote_price_naira: Decimal
     campaign_type: str = "voting"  # voting | awards
+    cover_image_url: str | None = None
     status: str
     starts_at: datetime | None
     ends_at: datetime | None

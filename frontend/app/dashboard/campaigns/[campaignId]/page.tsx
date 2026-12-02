@@ -27,6 +27,7 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { ResultsList, ResultsSkeleton, useResults } from "@/components/ResultsView";
+import { ImagePicker } from "@/components/ImagePicker";
 import { useToast } from "@/components/Toast";
 import { Avatar, ConfirmDialog, EmptyState, Field, Modal, Spinner, StatusBadge } from "@/components/ui";
 import { API_URL, ApiError, api, getToken } from "@/lib/api";
@@ -1278,6 +1279,7 @@ function SettingsTab({ campaign, onSaved }: { campaign: CampaignDetail; onSaved:
     description: campaign.description || "",
     starts: toLocalInput(campaign.starts_at),
     ends: toLocalInput(campaign.ends_at),
+    cover: campaign.cover_image_url || "",
   };
   const [form, setForm] = useState(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -1302,6 +1304,7 @@ function SettingsTab({ campaign, onSaved }: { campaign: CampaignDetail; onSaved:
     if (form.description.trim() !== initial.description.trim() && form.description.trim()) body.description = form.description.trim();
     if (form.starts !== initial.starts && form.starts) body.starts_at = fromLocalInput(form.starts);
     if (form.ends !== initial.ends && form.ends) body.ends_at = fromLocalInput(form.ends);
+    if (form.cover.trim() !== initial.cover) body.cover_image_url = form.cover.trim(); // "" removes it
 
     if (!Object.keys(body).length) {
       toast("Changes saved");
@@ -1327,6 +1330,13 @@ function SettingsTab({ campaign, onSaved }: { campaign: CampaignDetail; onSaved:
       </Field>
       <Field label="Description" htmlFor="s-desc" helper={<span className="num block text-right">{form.description.length} / 2000</span>}>
         <textarea id="s-desc" maxLength={2000} className="input" value={form.description} onChange={set("description")} />
+      </Field>
+      <Field
+        label="Cover image"
+        htmlFor="s-cover"
+        helper="Shown at the top of your campaign page and when the link is shared on WhatsApp, X or Instagram."
+      >
+        <ImagePicker value={form.cover} onChange={(url) => setForm({ ...form, cover: url })} />
       </Field>
       <div className="grid gap-6 md:grid-cols-2">
         <Field label="Start date & time" htmlFor="s-starts">

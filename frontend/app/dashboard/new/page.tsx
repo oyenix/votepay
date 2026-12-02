@@ -5,6 +5,7 @@ import { Trophy, Vote } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { ImagePicker } from "@/components/ImagePicker";
 import { useToast } from "@/components/Toast";
 import { Field, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -35,6 +36,7 @@ export default function NewCampaignPage() {
   const toast = useToast();
   const [type, setType] = useState<CampaignType>("voting");
   const [form, setForm] = useState({ title: "", description: "", price: "", starts: "", ends: "" });
+  const [cover, setCover] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -75,6 +77,7 @@ export default function NewCampaignPage() {
           title: form.title.trim(),
           description: form.description.trim() || null,
           campaign_type: type,
+          cover_image_url: cover.trim() || null,
           vote_price_naira: type === "voting" ? Number(priceNum.toFixed(2)) : null,
           starts_at: fromLocalInput(form.starts),
           ends_at: fromLocalInput(form.ends),
@@ -147,6 +150,14 @@ export default function NewCampaignPage() {
             value={form.description}
             onChange={set("description")}
           />
+        </Field>
+
+        <Field
+          label="Cover image (optional)"
+          htmlFor="cover"
+          helper="Shown at the top of your campaign page and when you share the link on WhatsApp, X or Instagram."
+        >
+          <ImagePicker value={cover} onChange={setCover} />
         </Field>
 
         {type === "voting" && (

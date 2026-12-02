@@ -34,10 +34,20 @@ class Settings(BaseSettings):
 
     # ── Business rules ────────────────────────────────────────────────────────
     platform_fee_percent: int = 10  # Percentage VotePay keeps from each payment
+    # Bachs' processing fee on each payment. It is paid out of VotePay's share,
+    # so it is subtracted before the platform owner can withdraw.
+    payment_fee_percent: float = 1.5
+    # Who can see the Platform page and withdraw VotePay's earnings
+    # (comma-separated emails, e.g. "you@gmail.com,partner@gmail.com").
+    platform_admin_emails: str = ""
 
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"
+
+    @property
+    def platform_admins(self) -> set[str]:
+        return {e.strip().lower() for e in self.platform_admin_emails.split(",") if e.strip()}
 
     @property
     def allowed_origins(self) -> list[str]:

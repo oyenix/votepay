@@ -1,3 +1,4 @@
+# File: backend/app/schemas/auth.py
 """Pydantic v2 schemas for authentication endpoints."""
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
@@ -40,3 +41,4 @@ class UserOut(BaseModel):
     full_name: str
     phone: str | None
     is_active: bool
+    is_platform_admin: bool = False  # can open the Platform page (PLATFORM_ADMIN_EMAILS)

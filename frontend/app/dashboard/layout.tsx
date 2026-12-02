@@ -1,7 +1,7 @@
 // File: frontend/app/dashboard/layout.tsx
 "use client";
 
-import { LayoutDashboard, LogOut, PlusCircle, User } from "lucide-react";
+import { Landmark, LayoutDashboard, LogOut, PlusCircle, User } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
@@ -17,6 +17,8 @@ const NAV = [
   { href: "/dashboard/new", label: "New campaign", short: "New", icon: PlusCircle },
   { href: "/dashboard/account", label: "Account", short: "Account", icon: User },
 ];
+// Only shown to the VotePay owner (emails in the backend's PLATFORM_ADMIN_EMAILS).
+const PLATFORM_LINK = { href: "/dashboard/platform", label: "Platform earnings", short: "Platform", icon: Landmark };
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { user, loading, signOut } = useAuth();
@@ -38,6 +40,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     );
   }
 
+  const nav = user.is_platform_admin ? [...NAV, PLATFORM_LINK] : NAV;
+
   const isActive = (href: string) =>
     href === "/dashboard" ? pathname === "/dashboard" || pathname.startsWith("/dashboard/campaigns") : pathname.startsWith(href);
 
@@ -56,7 +60,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <NotificationBell dark />
         </div>
         <nav className="mt-10 space-y-1">
-          {NAV.map((n) => (
+          {nav.map((n) => (
             <Link
               key={n.href}
               href={n.href}
@@ -100,8 +104,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       </main>
 
       {/* Mobile bottom tabs */}
-      <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-3 border-t border-line bg-white pb-[env(safe-area-inset-bottom)] lg:hidden">
-        {NAV.map((n) => (
+      <nav
+        className={`fixed inset-x-0 bottom-0 z-40 grid border-t border-line bg-white pb-[env(safe-area-inset-bottom)] lg:hidden ${
+          nav.length === 4 ? "grid-cols-4" : "grid-cols-3"
+        }`}
+      >
+        {nav.map((n) => (
           <Link
             key={n.href}
             href={n.href}

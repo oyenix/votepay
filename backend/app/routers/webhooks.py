@@ -17,6 +17,7 @@ from fastapi import APIRouter, Header, HTTPException, Request, status
 from app import activity
 from app.config import get_settings
 from app.dependencies import DbConn
+from app.routers.platform import platform_withdrawal_id_from_reference
 from app.routers.withdrawals import withdrawal_id_from_reference
 from app.services.bachs import (
     BachsError,
@@ -213,6 +214,8 @@ async def _handle_payout_webhook(conn, data: dict) -> dict:
     webhook changes nothing.
     """
     reference = str(data.get("reference") or "")
+    if platform_withdrawal_id_from_reference(reference):
+        return await _handle_platform_payout(conn, data, reference)
     withdrawal_id = withdrawal_id_from_reference(reference)
     if withdrawal_id is None:
         logger.warning("Payout webhook with unknown reference=%s; ignoring", reference)
@@ -281,6 +284,46 @@ async def _handle_payout_webhook(conn, data: dict) -> dict:
         return {"status": "failed"}
 
     # pending / processing: nothing to do yet.
+    return {"status": "pending"}
+
+
+async def _handle_platform_payout(conn, data: dict, reference: str) -> dict:
+    """Finish a platform-owner withdrawal (reference ``VPP-...``).
+
+    A failed payout just becomes ``failed``: failed rows don't count against
+    the platform balance, so the money is available again automatically.
+    """
+    withdrawal_id = platform_withdrawal_id_from_reference(reference)
+    row = await conn.fetchrow("SELECT * FROM platform_withdrawals WHERE id = $1", withdrawal_id)
+    if row is None:
+        return {"status": "unknown_ref"}
+    if row["status"] in ("completed", "failed"):
+        return {"status": "already_processed"}
+
+    payout_id = str(row["payout_id"] or data.get("withdrawal_id") or data.get("id") or "")
+    try:
+        payout = await get_transfer(payout_id)
+    except BachsError:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Could not verify payout")
+    if payout.get("reference") and str(payout.get("reference")) != reference:
+        return {"status": "reference_mismatch"}
+
+    payout_status = str(payout.get("status", "")).lower()
+    if payout_status in ("completed", "paid", "success", "succeeded"):
+        await conn.execute(
+            "UPDATE platform_withdrawals SET status = 'completed', payout_id = $1 WHERE id = $2 AND status IN ('pending', 'processing')",
+            payout_id, withdrawal_id,
+        )
+        logger.info("Platform withdrawal %s completed", withdrawal_id)
+        return {"status": "completed"}
+    if payout_status == "failed":
+        reason = str(payout.get("failure_reason") or payout.get("status_reason") or "Payout failed")
+        await conn.execute(
+            "UPDATE platform_withdrawals SET status = 'failed', failure_reason = $1, payout_id = $2 WHERE id = $3 AND status IN ('pending', 'processing')",
+            reason, payout_id, withdrawal_id,
+        )
+        logger.warning("Platform withdrawal %s failed: %s", withdrawal_id, reason)
+        return {"status": "failed"}
     return {"status": "pending"}
 
 

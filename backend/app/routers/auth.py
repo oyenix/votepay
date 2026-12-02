@@ -1,3 +1,4 @@
+# File: backend/app/routers/auth.py
 """Authentication router — register and login."""
 
 from datetime import datetime, timedelta, timezone
@@ -116,4 +117,5 @@ async def get_me(current_user: CurrentUser) -> UserOut:
         full_name=current_user["full_name"],
         phone=current_user["phone"],
         is_active=current_user["is_active"],
+        is_platform_admin=current_user["email"].lower() in get_settings().platform_admins,
     )

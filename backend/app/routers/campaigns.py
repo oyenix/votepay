@@ -103,8 +103,8 @@ async def create_campaign(
 
     row = await conn.fetchrow(
         """
-        INSERT INTO campaigns (id, organizer_id, title, description, vote_price_kobo, starts_at, ends_at, campaign_type)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        INSERT INTO campaigns (id, organizer_id, title, description, vote_price_kobo, starts_at, ends_at, campaign_type, cover_image_url)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         RETURNING *
         """,
         campaign_id,
@@ -115,6 +115,7 @@ async def create_campaign(
         body.starts_at,
         body.ends_at,
         body.campaign_type,
+        (body.cover_image_url or "").strip() or None,
     )
     return _row_to_campaign_out(dict(row))
 
@@ -235,6 +236,8 @@ async def update_campaign(
     set_parts = []
     values: list = []
     for i, (col, val) in enumerate(updates.items(), start=1):
+        if col == "cover_image_url":
+            val = str(val).strip() or None  # empty string removes the cover
         set_parts.append(f"{col} = ${i}")
         values.append(val)
     values.append(campaign_id)

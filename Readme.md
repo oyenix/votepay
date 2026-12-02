@@ -2,9 +2,9 @@
 
 **Pay to vote. Count every naira. Trust every result.**
 
-VotePay is a Nigerian platform for running **paid voting contests**: pageants, award nights, school and SUG elections, talent shows, "Face of the Faculty", and anything else where people vote by paying.
+VotePay is a Nigerian platform for running **paid voting contests** and **award sales**: pageants, award nights, school and SUG elections, talent shows, "Face of the Faculty", class awards, and anything else where people pay to vote or to win.
 
-Organizers create a campaign and add the positions and candidates. Voters pick a candidate, choose how many votes to buy, and pay with Bachs (card, bank transfer, USSD or bank account). **A vote only counts after the payment is confirmed**, so the leaderboard can always be trusted.
+Organizers create a campaign, add candidates (or awards), and share the link. Voters pay with **Bachs** (card or bank transfer). **A vote only counts after the payment is confirmed**, so the leaderboard can always be trusted. Organizers withdraw their money straight to their Nigerian bank account.
 
 ---
 
@@ -15,17 +15,20 @@ Organizers create a campaign and add the positions and candidates. Voters pick a
 3. [Who uses it](#3-who-uses-it)
 4. [Features](#4-features)
 5. [How the money works](#5-how-the-money-works)
-6. [Tech stack](#6-tech-stack)
-7. [Project structure](#7-project-structure)
-8. [Running it on your computer](#8-running-it-on-your-computer)
-9. [Environment variables](#9-environment-variables)
-10. [API reference](#10-api-reference)
-11. [Database](#11-database)
-12. [The payment flow, step by step](#12-the-payment-flow-step-by-step)
-13. [Security](#13-security)
-14. [Deployment](#14-deployment)
-15. [Known limitations & roadmap](#15-known-limitations--roadmap)
-16. [Glossary](#16-glossary)
+6. [What the 10% platform fee pays for](#6-what-the-10-platform-fee-pays-for)
+7. [Tech stack](#7-tech-stack)
+8. [Project structure](#8-project-structure)
+9. [Running it on your computer](#9-running-it-on-your-computer)
+10. [Environment variables](#10-environment-variables)
+11. [API reference](#11-api-reference)
+12. [Database and migrations](#12-database-and-migrations)
+13. [The payment flow, step by step](#13-the-payment-flow-step-by-step)
+14. [Security](#14-security)
+15. [Deployment](#15-deployment)
+16. [Testing payments (Bachs sandbox)](#16-testing-payments-bachs-sandbox)
+17. [Troubleshooting](#17-troubleshooting)
+18. [Roadmap](#18-roadmap)
+19. [Glossary](#19-glossary)
 
 ---
 
@@ -37,9 +40,9 @@ Most paid contests in Nigeria today run like this:
 - They screenshot the receipt and send it on WhatsApp.
 - Someone counts the screenshots in a spreadsheet.
 
-That process is slow, easy to fake (edited receipts), hard to audit, and it starts arguments about the final count.
+That's slow, easy to fake (edited receipts), hard to audit, and it starts arguments about the final count.
 
-VotePay replaces all of that. Payments go through Bachs, VotePay checks each one directly with Bachs, and votes are added to the count automatically. Anyone can watch the live results.
+VotePay replaces all of that. Payments go through Bachs, VotePay checks every payment directly with Bachs, and votes are added automatically. Anyone can watch the live results, and organizers can see every naira that came in.
 
 ---
 
@@ -51,24 +54,26 @@ VotePay replaces all of that. Payments go through Bachs, VotePay checks each one
  1. Signs up on VotePay
  2. Creates a campaign
     (e.g. "Campus Queen 2026",
-     ₦100 per vote)
- 3. Adds positions
-    (e.g. "Most Beautiful Girl")
- 4. Adds candidates to each
- 5. Clicks "Go live"
- 6. Shares the link  ───────────►  7. Opens the link
-                                    8. Taps "Vote for Adaeze"
-                                    9. Picks how many votes (1–100)
-                                   10. Enters name + email
-                                   11. Pays on Bachs
-                                   12. Comes back to VotePay
+     ₦100 per vote, cover image)
+ 3. Adds positions + candidates
+    (with photos)
+ 4. Clicks "Go live"
+ 5. Shares the campaign link  ───►  6. Opens the link (sees the cover
+    or a candidate's own link          or the candidate's photo in the
+                                       WhatsApp/X preview)
+                                    7. Taps "Vote for Adaeze"
+                                    8. Picks how many votes
+                                    9. Pays on the Bachs checkout
+                                   10. Comes back to VotePay
                                        → "Your votes are in! 🎉"
- 13. Watches votes and earnings
-     update live on the dashboard  ◄── Live results page
-                                       (anyone can view)
+11. Gets a notification for each
+    vote, watches earnings grow
+12. Withdraws to their bank  ◄────  Live results page (anyone can view)
 ```
 
-Voters **don't need an account**. Only organizers sign up.
+Voters **don't need an account**. Only organizers (and their team) sign up.
+
+**Award sales** work the same way, except each award ("Tallest Guy in Class", "Best Dressed") has a fixed price, and **the first person to pay wins it**. The buyer types the name of the winner.
 
 ---
 
@@ -76,363 +81,448 @@ Voters **don't need an account**. Only organizers sign up.
 
 | Person | What they do |
 |---|---|
-| **Organizer** | Creates and manages campaigns, adds positions and candidates, goes live, pauses or ends voting, and tracks earnings. |
-| **Voter** | Opens a campaign link, picks a candidate, pays, and sees their votes counted. |
+| **Organizer** (campaign creator) | Creates campaigns, adds candidates or awards, goes live, invites admins, sees earnings, **withdraws money**. |
+| **Campaign admin** | Invited by email. Helps run the campaign (candidates, awards, settings, status). **Can't see or withdraw money.** |
+| **Voter / buyer** | Opens a link, pays, and sees their vote counted or the award won. No account needed. |
+| **Platform owner** | Runs VotePay. Sees VotePay's total earnings and withdraws the platform fees from the **Platform earnings** page. |
 | **Anyone** | Can browse live campaigns and watch real-time results. |
 
 ---
 
 ## 4. Features
 
-### For voters
+### For voters and buyers
 - Browse live and ended campaigns, with search
-- A campaign page with every position and candidate, ranked by votes
-- Buy 1 to 100 votes in a single payment
-- Pay with card, bank transfer, USSD or bank account through Bachs
-- A confirmation screen after payment showing the amount, number of votes and payment reference
-- Live results that refresh every 10 seconds, with a list view and a chart view
+- Campaign page with a cover image, every position and candidate, ranked by votes
+- **Candidate share links** (`/c/<campaign>?vote=<candidate>`) open the checkout for that candidate straight away
+- **Link previews**: shared links show the campaign cover, or the candidate's photo, on WhatsApp, X, Facebook and Telegram
+- Buy several votes in one payment (minimum payment ₦100)
+- Pay with card or bank transfer on the Bachs checkout
+- A confirmation page after payment (it keeps checking with Bachs until the payment is confirmed)
+- Live results that refresh automatically, as a list or a chart
+- **Award sales**: buy an award for someone. It's reserved for you for 15 minutes while you pay, and the first person to pay wins it. If two people pay at the same moment, the late one is refunded automatically.
 
 ### For organizers
 - Sign up and log in
-- Create a campaign with a title, description, price per vote (minimum ₦10) and optional start and end dates
-- Add **positions** (e.g. "Best Dressed", "Head Boy") and **candidates** (name, bio and photo link)
-- Change a campaign's status: **Draft → Live → Paused → Ended**
-- A dashboard showing total collected, your earnings (90%), the platform fee (10%) and the amount available to withdraw
-- A shareable public link with one-tap copy
+- Two campaign types: **Voting** (price per vote, minimum ₦50) and **Award sales** (a price per award, minimum ₦100)
+- **Cover image** for each campaign (upload or paste a link); shown on the page and in link previews
+- Add positions and candidates, with **photo upload** (JPG, PNG, WebP or GIF, up to 5 MB) or a photo link
+- Change status: **Draft → Live → Paused → Ended**
+- **Team**: invite admins by email. They get a pop-up to accept or decline the moment they sign up or log in.
+- **Notifications** (bell icon): every vote and its amount, award sales, status changes, team changes, withdrawals, and when a campaign ends
+- **Earnings**: total collected, your 90%, the 10% platform fee, and what you can withdraw
+- **Withdrawals**: pick your bank, enter your account number (the account name is checked with the bank), choose an amount and send. A history list shows each withdrawal's status: **Pending → Processing → Paid** (or **Failed**, with the reason; failed money goes back to your balance).
+
+### For the platform owner
+- **Platform earnings** page (`/dashboard/platform`), visible only to emails in `PLATFORM_ADMIN_EMAILS`
+- See total money collected, platform fees earned, estimated Bachs fees, what has been withdrawn, and what's still owed to organizers
+- Withdraw VotePay's earnings to a bank account, with a history and status for each payout
 
 ### Campaign statuses
 
-| Status | Meaning | Can people vote? |
+| Status | Meaning | Can people pay? |
 |---|---|---|
-| `draft` | Being set up and not public yet | ❌ |
-| `active` (shown as **LIVE**) | Voting is open | ✅ |
-| `paused` | Temporarily stopped by the organizer | ❌ |
-| `ended` | Closed for good; the results are final | ❌ |
+| `draft` | Being set up, not public yet | ❌ |
+| `active` (shown as **LIVE**) | Open | ✅ |
+| `paused` | Temporarily stopped | ❌ |
+| `ended` | Closed for good; results are final | ❌ |
 
 ---
 
 ## 5. How the money works
 
-- The **organizer sets the price per vote** (minimum ₦10.00).
-- The **server calculates the total**: price × number of votes. The voter's browser never decides the amount.
+- The **organizer sets the price** per vote (minimum ₦50) or per award (minimum ₦100).
+- **Bachs only accepts payments of ₦100 or more**, so at ₦50 per vote a voter needs to buy at least 2 votes. The app tells them so.
+- The **server calculates every amount** (price × votes). The voter's browser never decides what's charged.
 - Each payment is split automatically:
-  - **90%** to the organizer
-  - **10%** to VotePay (the platform fee, set by `PLATFORM_FEE_PERCENT`)
+  - **90% to the organizer**
+  - **10% to VotePay**, the platform fee (`PLATFORM_FEE_PERCENT`)
+- **Bachs' processing fee (about 1.5%) is paid out of VotePay's 10%**, never from the organizer's 90%.
 
-**Example:** 5 votes at ₦100 = **₦500**. The organizer earns **₦450** and VotePay keeps **₦50**.
+**Example:** 5 votes at ₦100 = **₦500** paid.
 
-All money is stored in **kobo** (₦1 = 100 kobo) as whole numbers, so there are no rounding errors.
+| Who | Amount |
+|---|---|
+| Organizer (90%) | **₦450.00**, all of it withdrawable |
+| VotePay fee (10%) | ₦50.00 |
+| Bachs processing fee (~1.5% of ₦500) | −₦7.50, paid from VotePay's ₦50 |
+| What VotePay actually keeps | **≈ ₦42.50** |
 
-> ⚠️ Withdrawals (paying organizers out to their bank account) are not built yet. The database table exists, but there is no API endpoint for it. See the [roadmap](#15-known-limitations--roadmap).
+Money is stored in **kobo** (₦1 = 100 kobo) as whole numbers, so there are no rounding errors.
 
----
+### Where the money sits
+All payments land in the VotePay **Bachs balance**. Inside that balance:
+- **Organizer money** = everything organizers have earned minus what they've withdrawn. Only the campaign creator can withdraw it, only up to their own available amount.
+- **Platform money** = platform fees − Bachs fees − platform withdrawals. Only the platform owner can withdraw it, from the Platform earnings page.
 
-## 6. Tech stack
-
-| Layer | Technology | Why |
-|---|---|---|
-| Frontend | **Next.js 15** (App Router), **React 19**, **TypeScript** | Fast, modern React framework |
-| Styling | **Tailwind CSS 3** | Utility-first CSS with a custom Gen Z / neo-brutalist theme |
-| Icons | **lucide-react** | Clean, consistent icons |
-| Backend | **FastAPI** (Python 3.12) | Fast async API with automatic docs |
-| Database | **PostgreSQL** on **Supabase** | Reliable SQL database with triggers |
-| DB driver | **asyncpg** | Async PostgreSQL access |
-| Auth | **JWT** (python-jose) + **bcrypt** (passlib) | Stateless login tokens and safe password hashing |
-| Payments | **Bachs** | Nigeria's main payment gateway (card, transfer, USSD) |
-| HTTP client | **httpx** | Calls the Bachs API |
+The two never mix: the platform page refuses to withdraw more than the platform's share, so organizers' money is always there for them.
 
 ---
 
-## 7. Project structure
+## 6. What the 10% platform fee pays for
+
+The 10% isn't profit on top. It's what keeps VotePay running for every organizer and voter. It covers:
+
+| Cost | Why it exists |
+|---|---|
+| **Payment processing** | Bachs charges about 1.5% on every payment. VotePay pays it out of the 10%, so organizers always get a clean 90%. |
+| **Payout fees** | Every withdrawal to a bank account carries a transfer fee from Bachs. |
+| **Refunds** | Late award payments are refunded automatically, and refunds can carry fees too. |
+| **Servers and hosting** | The website and API (Vercel), running 24/7 so voting never stops in the middle of a contest. |
+| **Database and storage** | Supabase hosts the database, plus every candidate photo and cover image, and the bandwidth to show them to thousands of voters. |
+| **Security** | Webhook signature checks, payment re-verification, encrypted connections, backups and monitoring, so nobody can fake a vote or a payment. |
+| **Fraud and dispute handling** | Investigating suspicious payments, chargebacks and disputes, and keeping an audit trail of every transaction. |
+| **Customer support** | Helping voters whose bank debited them, organizers with payouts, and everyone in between. |
+| **Development and maintenance** | New features (award sales, team admins, notifications, link previews…), bug fixes, and keeping up with bank and payment-provider changes. |
+| **Notifications and messaging** | In-app notifications today; email and SMS alerts later. |
+| **Domain, compliance and admin** | Domain names, business registration, KYC with the payment provider, and accounting. |
+| **Growth** | Marketing that brings more voters to every campaign, which means more money for organizers. |
+
+Compared with collecting money by bank transfer and counting screenshots, organizers get instant checkout, automatic counting, live results, fraud protection and payouts, all for 10%, with no setup cost and nothing to pay if nobody votes.
+
+---
+
+## 7. Tech stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | **Next.js 15** (App Router), **React 19**, **TypeScript**, **Tailwind CSS 3**, lucide-react icons |
+| Backend | **FastAPI** (Python 3.12), **asyncpg**, Pydantic v2 |
+| Database | **PostgreSQL** on **Supabase** (with triggers that keep vote counts and money totals in sync) |
+| File storage | **Supabase Storage** (candidate photos and cover images) |
+| Auth | **JWT** (python-jose) + **bcrypt** password hashing (passlib) |
+| Payments and payouts | **Bachs** (hosted checkout, refunds, bank payouts, signed webhooks) |
+| Hosting | **Vercel** (frontend and backend), Docker image available for Render, Railway or Fly |
+
+---
+
+## 8. Project structure
 
 ```
 votepay/
-├── backend/                     ← FastAPI API
+├── backend/                        ← FastAPI API
 │   ├── app/
-│   │   ├── main.py              ← App entry: CORS, routers, /health
-│   │   ├── config.py            ← Settings read from .env
-│   │   ├── database.py          ← PostgreSQL connection pool
-│   │   ├── dependencies.py      ← DB connection + "current user" helpers
+│   │   ├── main.py                 ← App entry: CORS, routers, /health
+│   │   ├── config.py               ← Settings read from env vars
+│   │   ├── database.py             ← Connection pool; runs migrations on startup
+│   │   ├── dependencies.py         ← DB connection + current-user helpers
+│   │   ├── permissions.py          ← owner / admin role checks
+│   │   ├── activity.py             ← Writes notifications (campaign activity)
 │   │   ├── routers/
-│   │   │   ├── auth.py          ← /auth/register, /auth/login, /auth/me
-│   │   │   ├── campaigns.py     ← Campaigns, positions, candidates, results
-│   │   │   ├── votes.py         ← /votes/initiate, /votes/status/{tx_ref}
-│   │   │   └── webhooks.py      ← /webhooks/Bachs
-│   │   ├── schemas/             ← Request/response shapes (Pydantic)
+│   │   │   ├── auth.py             ← /auth/register, /login, /me
+│   │   │   ├── campaigns.py        ← Campaigns, positions, candidates, results
+│   │   │   ├── team.py             ← /campaigns/mine, admins, invites
+│   │   │   ├── votes.py            ← Start a vote payment, check its status
+│   │   │   ├── awards.py           ← Award sales (15-min hold, first to pay wins)
+│   │   │   ├── withdrawals.py      ← Banks, account lookup, organizer payouts
+│   │   │   ├── platform.py         ← Platform owner earnings + payouts
+│   │   │   ├── uploads.py          ← Image uploads
+│   │   │   ├── notifications.py    ← Notification bell
+│   │   │   └── webhooks.py         ← /webhooks/bachs
+│   │   ├── schemas/                ← Request/response shapes (Pydantic)
 │   │   └── services/
-│   │       ├── Bachs.py   ← Create payment links, verify payments
-│   │       └── campaign_service.py ← Builds live results
-│   ├── schema.sql               ← Full database setup (run once)
+│   │       ├── bachs.py            ← Checkout, verify, refunds, payouts, webhook signatures
+│   │       ├── storage.py          ← Supabase Storage uploads
+│   │       └── campaign_service.py ← Live results
+│   ├── migrations/                 ← 001…005, applied automatically on startup
+│   ├── schema.sql                  ← Base database (run once on a new database)
+│   ├── check_db.py                 ← Shows which DB you're on and what's missing
+│   ├── Dockerfile, docker-compose.yml
 │   ├── requirements.txt
 │   └── .env.example
 │
-└── frontend/                    ← Next.js website
+└── frontend/                       ← Next.js website
     ├── app/
-    │   ├── (public)/            ← Pages with the public navbar + footer
-    │   │   ├── page.tsx         ← Landing page  (/)
-    │   │   ├── campaigns/       ← Explore       (/campaigns)
-    │   │   ├── c/[campaignId]/  ← Campaign + vote  (/c/:id)
-    │   │   │   └── results/     ← Live results  (/c/:id/results)
-    │   │   └── vote/callback/   ← After payment (/vote/callback)
-    │   ├── (auth)/              ← /login and /register
-    │   ├── dashboard/           ← Organizer area (login required)
-    │   │   ├── page.tsx         ← Your campaigns
-    │   │   ├── new/             ← Create campaign
-    │   │   ├── campaigns/[id]/  ← Manage campaign (4 tabs)
-    │   │   └── account/         ← Your account
-    │   ├── layout.tsx           ← Fonts, auth + toast providers
-    │   └── globals.css          ← Design system (buttons, cards, inputs…)
-    ├── components/              ← Navbar, Footer, VoteModal, ResultsView, UI kit
-    ├── lib/
-    │   ├── api.ts               ← Talks to the backend
-    │   ├── auth.tsx             ← Login state
-    │   ├── format.ts            ← ₦ money, dates, initials
-    │   ├── hooks.ts             ← Data loading + polling
-    │   └── types.ts             ← TypeScript types matching the API
-    ├── public/logo.png          ← Shown on the Bachs payment page
-    ├── tailwind.config.ts       ← Colours, fonts, shadows
-    └── .env.example
+    │   ├── (public)/               ← Landing, explore, campaign pages, payment callbacks
+    │   │   ├── c/[campaignId]/     ← Campaign page (page.tsx builds link previews,
+    │   │   │                          CampaignView.tsx is the page) + results/
+    │   │   ├── vote/callback/      ← After a vote payment
+    │   │   └── award/callback/     ← After an award payment
+    │   ├── (auth)/                 ← /login and /register
+    │   └── dashboard/              ← Organizer area (login required)
+    │       ├── page.tsx            ← Your campaigns
+    │       ├── new/                ← Create a campaign
+    │       ├── campaigns/[id]/     ← Manage (tabs) + withdraw/
+    │       ├── platform/           ← Platform earnings (platform owner only)
+    │       └── account/
+    ├── components/                 ← UI kit, VoteModal, BuyAwardModal, Notifications, ImagePicker…
+    ├── lib/                        ← API client, auth, hooks, formatting, types
+    └── public/logo.png, logo.svg
 ```
 
 ---
 
-## 8. Running it on your computer
+## 9. Running it on your computer
 
 ### What you need
-- **Python 3.12**
-- **Node.js 20+** and npm
-- A free **Supabase** project (for PostgreSQL)
-- A **Bachs** account (test mode keys are fine for development)
+- **Python 3.12** and **Node.js 20+**
+- A free **Supabase** project
+- A **Bachs** account (the sandbox is enough for development)
 
-### Step 1: Set up the database
+### Step 1: Database
 1. Create a project on [supabase.com](https://supabase.com).
-2. Open **SQL Editor**, paste the whole of `backend/schema.sql`, and click **Run**.
-3. Go to **Project Settings → Database** and copy the connection string. That's your `DATABASE_URL`.
+2. In the **SQL Editor**, run the whole of `backend/schema.sql` once.
+3. Copy the **Session pooler** connection string (Connect → Session pooler). That's your `DATABASE_URL`. URL-encode special characters in the password (`@` → `%40`, `&` → `%26`).
 
-### Step 2: Run the backend
+The migrations in `backend/migrations/` run by themselves every time the backend starts.
+
+### Step 2: Backend
 ```bash
 cd backend
 python3.12 -m venv venv
-source venv/bin/activate          # Windows: venv\Scripts\activate
+source venv/bin/activate              # Windows: venv\Scripts\activate
 pip install -r requirements.txt
-cp .env.example .env              # then fill in the values (section 9)
+cp .env.example .env                  # fill in the values (section 10)
+python check_db.py                    # optional: shows which DB you're on
 uvicorn app.main:app --reload --port 8000
 ```
-Check that it works:
 - http://localhost:8000/health should return `{"status":"ok"}`
-- http://localhost:8000/docs has interactive API docs (development mode only)
+- http://localhost:8000/docs has interactive API docs (development only)
 
-> On Ubuntu, if `venv` fails with "ensurepip is not available", run `sudo apt install python3.12-venv` first.
+Or with Docker: `docker compose up --build`.
 
-### Step 3: Run the frontend
+### Step 3: Frontend
 ```bash
 cd frontend
-cp .env.example .env.local        # NEXT_PUBLIC_API_URL=http://localhost:8000
-npm install
-npm run dev
+cp .env.example .env.local            # NEXT_PUBLIC_API_URL=http://localhost:8000
+npm install                           # or pnpm install
+npm run dev                           # http://localhost:3000
 ```
-Open **http://localhost:3000** 🎉
 
-### Step 4: Try the full flow
-1. Click **Start a campaign** and register.
-2. Create a campaign, add a position and a candidate, then click **Go live**.
-3. Open the public link, vote, and pay with a [Bachs test card](https://developer.Bachs.com/docs/integration-guides/testing-helpers).
-4. For payments to be confirmed on your laptop, Bachs must be able to reach your webhook. Expose your backend with a tunnel such as `ngrok http 8000`, then set the webhook URL in the Bachs dashboard to `https://<your-tunnel>/webhooks/Bachs`.
+### Step 4: Try it
+Register, create a campaign, add a candidate, go live, then open the public link and vote using the Bachs sandbox (section 16). Bachs can't reach `localhost`, so for webhooks expose your backend with `ngrok http 8000`. The confirmation page also checks with Bachs directly, so payments still confirm without a webhook.
 
 ---
 
-## 9. Environment variables
+## 10. Environment variables
 
-### Backend: `backend/.env`
-
-| Variable | What it is | Example |
-|---|---|---|
-| `DATABASE_URL` | PostgreSQL connection string | `postgresql://postgres:…@db.xxx.supabase.co:5432/postgres` |
-| `SUPABASE_URL` | Your Supabase project URL | `https://xxx.supabase.co` |
-| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service key (keep secret) | `eyJ…` |
-| `JWT_SECRET` | Secret used to sign login tokens. Use a long random string. | `openssl rand -hex 32` |
-| `JWT_ALGORITHM` | Token signing algorithm | `HS256` |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | How long a login lasts | `60` |
-| `Bachs_PUBLIC_KEY` | From the Bachs dashboard | `FLWPUBK-…` |
-| `Bachs_SECRET_KEY` | From the Bachs dashboard (keep secret) | `FLWSECK-…` |
-| `Bachs_ENCRYPTION_KEY` | From the Bachs dashboard | `…` |
-| `Bachs_WEBHOOK_SECRET` | The "secret hash" you set in Bachs's webhook settings | `my-webhook-hash` |
-| `APP_ENV` | `development` or `production`. Production hides `/docs`. | `development` |
-| `BASE_URL` | Where the API lives | `https://api.votepay.ng` |
-| `FRONTEND_URL` | Where the website lives. Used for CORS and the payment return link. | `https://votepay.ng` |
-| `PLATFORM_FEE_PERCENT` | VotePay's cut of each payment | `10` |
-
-### Frontend: `frontend/.env.local`
+### Backend (`backend/.env`, or the Vercel project settings)
 
 | Variable | What it is | Example |
 |---|---|---|
-| `NEXT_PUBLIC_API_URL` | The backend's address | `http://localhost:8000` |
+| `DATABASE_URL` | Supabase Postgres connection string (Session or Transaction pooler) | `postgresql://postgres.xxx:pass@aws-0-…pooler.supabase.com:5432/postgres` |
+| `SUPABASE_URL` | Supabase project URL (for image storage) | `https://xxx.supabase.co` |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase secret key (`sb_secret_…`) | — |
+| `JWT_SECRET` | Long random string used to sign logins | `openssl rand -hex 32` |
+| `BACHS_SECRET_KEY` | Bachs API key. `sk_sandbox_…` uses the sandbox automatically. | `sk_sandbox_…` / `sk_live_…` |
+| `BACHS_WEBHOOK_SECRET` | Signing secret of your Bachs webhook endpoint | — |
+| `APP_ENV` | `development` or `production` (production hides `/docs`) | `production` |
+| `BASE_URL` | Where the API lives | `https://votepay-backend.vercel.app` |
+| `FRONTEND_URL` | Where the website lives (CORS + payment return page). No trailing `/`. | `https://votepay.vercel.app` |
+| `PLATFORM_FEE_PERCENT` | VotePay's share of each payment | `10` |
+| `PAYMENT_FEE_PERCENT` | Bachs' processing fee, subtracted from the platform share | `1.5` |
+| `PLATFORM_ADMIN_EMAILS` | Who can open the Platform earnings page (comma-separated) | `you@gmail.com` |
 
-> 🔒 Never commit `.env` or `.env.local` to Git. Both are listed in `.gitignore`.
+### Frontend (`frontend/.env.local`, or the Vercel project settings)
+
+| Variable | What it is | Example |
+|---|---|---|
+| `NEXT_PUBLIC_API_URL` | The backend address | `https://votepay-backend.vercel.app` |
+| `NEXT_PUBLIC_SITE_URL` | The website address (for link previews) | `https://votepay.vercel.app` |
+
+> 🔒 Never commit `.env` files. They're in `.gitignore`.
 
 ---
 
-## 10. API reference
+## 11. API reference
 
-Base URL: your backend (e.g. `http://localhost:8000`). All bodies are JSON.
-🔒 = requires the header `Authorization: Bearer <token>`.
+All bodies are JSON. 🔒 = needs `Authorization: Bearer <token>`. Errors come back as `{"detail": "message"}`.
 
 ### Auth
 | Method | Path | What it does |
 |---|---|---|
-| `POST` | `/auth/register` | Create an organizer account. Body: `full_name, email, password, phone?`. Returns a token. |
-| `POST` | `/auth/login` | Log in. Body: `email, password`. Returns a token. |
-| `GET` 🔒 | `/auth/me` | Your profile |
+| `POST` | `/auth/register` | Create an account (`full_name, email, password, phone?`) |
+| `POST` | `/auth/login` | Log in, returns a token |
+| `GET` 🔒 | `/auth/me` | Your profile, including `is_platform_admin` |
 
-### Campaigns
+### Campaigns, positions, candidates
 | Method | Path | What it does |
 |---|---|---|
-| `GET` | `/campaigns?status=active&limit=50&offset=0` | List campaigns (filter by `draft`, `active`, `paused` or `ended`) |
-| `POST` 🔒 | `/campaigns` | Create a campaign. Body: `title, description?, vote_price_naira, starts_at?, ends_at?` |
-| `GET` | `/campaigns/{id}` | One campaign with all positions and candidates. The organizer also gets `earnings`. |
-| `PUT` 🔒 | `/campaigns/{id}` | Update `title`, `description`, `status`, `starts_at` or `ends_at` (organizer only) |
-| `POST` 🔒 | `/campaigns/{id}/posts` | Add a position. Body: `title, description?, sort_order` |
-| `POST` 🔒 | `/posts/{postId}/candidates` | Add a candidate. Body: `name, bio?, image_url?` |
-| `GET` | `/campaigns/{id}/results` | Live vote counts and percentages per position |
+| `GET` | `/campaigns?status=active` | List campaigns |
+| `GET` 🔒 | `/campaigns/mine` | Campaigns you created or help run |
+| `POST` 🔒 | `/campaigns` | Create (`title, description?, campaign_type, vote_price_naira?, cover_image_url?, starts_at?, ends_at?`) |
+| `GET` | `/campaigns/{id}` | Full campaign. Owners also get `earnings`; `my_role` says owner/admin. |
+| `PUT` 🔒 | `/campaigns/{id}` | Update title, description, status, dates, cover (owner or admin) |
+| `POST` 🔒 | `/campaigns/{id}/posts` | Add a position |
+| `POST` 🔒 | `/posts/{postId}/candidates` | Add a candidate (`name, bio?, image_url?`) |
+| `GET` | `/campaigns/{id}/results` | Live results |
+| `POST` 🔒 | `/uploads/image` | Upload an image (form field `file`), returns `{url}` |
 
-### Votes
+### Team and notifications
 | Method | Path | What it does |
 |---|---|---|
-| `POST` | `/votes/initiate` | Start a vote purchase. Body: `campaign_id, candidate_id, vote_quantity (1–100), voter_name, voter_email, voter_phone?`. Returns `tx_ref` and a Bachs `payment_link`. |
-| `GET` | `/votes/status/{tx_ref}` | Check a payment's status: `pending`, `successful`, `failed` or `refunded` |
+| `GET` 🔒 | `/campaigns/{id}/admins` | Owner and admins |
+| `POST` 🔒 | `/campaigns/{id}/admins` | Invite by email (owner) |
+| `DELETE` 🔒 | `/campaigns/{id}/admins/{adminId}` | Remove, cancel an invite, or leave |
+| `GET` 🔒 | `/invites` | Your pending invites |
+| `POST` 🔒 | `/invites/{id}/accept`, `/invites/{id}/decline` | Respond to an invite |
+| `GET` 🔒 | `/notifications` | Latest activity on your campaigns |
+| `POST` 🔒 | `/notifications/read` | Mark all as read |
+
+### Votes and awards
+| Method | Path | What it does |
+|---|---|---|
+| `POST` | `/votes/initiate` | Start a vote payment, returns `tx_ref` + Bachs `payment_link` |
+| `GET` | `/votes/status/{tx_ref}` | `pending`, `successful`, `failed` (also double-checks with Bachs if still pending) |
+| `POST` 🔒 | `/campaigns/{id}/awards` | Add an award for sale |
+| `POST` | `/awards/{id}/buy` | Reserve for 15 minutes and get a payment link |
+| `GET` | `/awards/status/{tx_ref}` | Purchase status |
+
+### Money out
+| Method | Path | What it does |
+|---|---|---|
+| `GET` 🔒 | `/banks` | Nigerian banks |
+| `POST` 🔒 | `/banks/resolve` | Account holder's name |
+| `GET` 🔒 | `/campaigns/{id}/withdrawals` | Organizer withdrawal history |
+| `POST` 🔒 | `/campaigns/{id}/withdrawals` | Organizer withdrawal (campaign creator only) |
+| `GET` 🔒 | `/platform/summary` | Platform earnings (platform owner) |
+| `GET` 🔒 | `/platform/withdrawals` | Platform payout history |
+| `POST` 🔒 | `/platform/withdrawals` | Withdraw platform earnings |
 
 ### Webhooks and health
 | Method | Path | What it does |
 |---|---|---|
-| `POST` | `/webhooks/Bachs` | Bachs calls this when a payment completes. Not for browsers. |
-| `GET` | `/health` | Returns `{"status":"ok"}` |
-
-Errors come back as `{"detail": "message"}`.
+| `POST` | `/webhooks/bachs` | Bachs events: `collection.succeeded`, `payout.paid`, `payout.failed` |
+| `GET` | `/health` | `{"status":"ok"}` |
 
 ---
 
-## 11. Database
-
-Six tables in PostgreSQL:
+## 12. Database and migrations
 
 | Table | What it stores |
 |---|---|
-| `users` | Organizers: email, name, phone, hashed password |
-| `campaigns` | Each contest: title, price (kobo), status, dates, and running money totals |
-| `posts` | Positions inside a campaign (e.g. "Most Beautiful Girl") |
-| `candidates` | People in each position, plus their `vote_count` |
-| `vote_transactions` | Every vote purchase: voter details, amount, fee split, status |
-| `withdrawals` | Organizer payouts (table only; not used yet) |
+| `users` | Accounts (organizers, admins, platform owner) |
+| `campaigns` | Each contest: type, price, status, dates, cover image, money totals |
+| `posts`, `candidates` | Positions and candidates (with `vote_count`) |
+| `vote_transactions` | Every vote payment: voter, amount, fee split, status |
+| `awards`, `award_purchases` | Award sales and every attempt to buy one |
+| `campaign_admins` | Team invites (`pending`, `accepted`, `declined`) |
+| `campaign_activity` | Notifications |
+| `withdrawals` | Organizer payouts |
+| `platform_withdrawals` | Platform owner payouts |
 
-```
-users ──< campaigns ──< posts ──< candidates
-                │                     │
-                └──< vote_transactions >┘
-                └──< withdrawals
-```
+**Triggers:** when a payment is marked successful, database triggers add the votes to the candidate and the money to the campaign totals in the same transaction, so counts and money can never drift apart.
 
-### The automatic parts (database triggers)
-When a payment is marked **successful**, two triggers run inside the same database transaction:
-- **`trg_sync_candidate_votes`** adds the votes to `candidates.vote_count`.
-- **`trg_sync_campaign_earnings`** adds the money to the campaign's totals (collected, platform earned, organizer earned).
+**Migrations** (`backend/migrations/001` → `005`) run automatically when the backend starts, and are safe to run again. To apply them by hand: `python check_db.py --migrate`.
 
-Because both happen in one transaction, the vote count and the money can never get out of sync.
+Note: the columns `flw_transaction_id` and `flw_transfer_id` keep their old names from the Flutterwave days. They now hold Bachs charge and payout IDs.
 
 ---
 
-## 12. The payment flow, step by step
+## 13. The payment flow, step by step
 
 ```
-Voter's browser          VotePay API              Bachs            Database
-───────────────          ───────────              ───────────            ────────
+Voter's browser          VotePay API                 Bachs                 Database
+───────────────          ───────────                 ─────                 ────────
 Click "Pay ₦500"
-   │  POST /votes/initiate
-   ├──────────────────────►  check campaign is live
-   │                         check candidate exists
-   │                         amount = price × qty
-   │                         split 90% / 10%
-   │                         save as "pending" ─────────────────────────► vote_transactions
-   │                         ask for payment link ──► create checkout
-   │  ◄────────────────────  payment_link + tx_ref ◄──
-   │
-   ├── redirect to Bachs ───────────────────► voter pays
-   │                                                     │
-   │                         POST /webhooks/Bachs ◄┘
-   │                         check secret hash
-   │                         re-verify with Bachs API
-   │                         (amount + currency must match)
-   │                         mark "successful" ─────────────────────────► triggers add votes
-   │                                                                       + earnings
-   │  ◄── Bachs sends voter back to /vote/callback?tx_ref=…
-   │
-   │  GET /votes/status/{tx_ref}  (every 3s, for up to 2 minutes)
-   ├──────────────────────►
-   │  ◄──────── "successful"
+   │ POST /votes/initiate
+   ├──────────────────────► check campaign is live
+   │                        amount = price × qty (min ₦100)
+   │                        save as "pending" ───────────────────────────► vote_transactions
+   │                        create checkout session ──► (reference = tx_ref)
+   │ ◄──────────────────── payment_link
+   ├── redirect ──────────────────────────────────────► voter pays
+   │                                                        │
+   │                        POST /webhooks/bachs ◄──────────┘ collection.succeeded
+   │                        check HMAC signature
+   │                        re-fetch payment from Bachs
+   │                        (status, currency, amount, reference)
+   │                        mark "successful" ───────────────────────────► triggers add votes
+   │ ◄── back to /vote/callback?tx_ref=…                                   + earnings
+   │ GET /votes/status/{tx_ref} (polls; if still pending,
+   │ the API asks Bachs about the checkout directly)
    ▼
 "Your votes are in! 🎉"
 ```
 
-Key points:
-- A vote is added **only** from the webhook, after VotePay has checked the payment with Bachs itself. Visiting the callback page on its own does nothing.
-- If Bachs sends the same webhook twice, the second one is ignored, so votes are never double-counted.
-- If the amount doesn't match, the payment is marked `failed` and no votes are added.
+- Votes are added only after VotePay has verified the payment with Bachs itself.
+- Repeated webhooks are ignored, so nothing is counted twice, even if the webhook and the status page confirm at the same moment.
+- If the amount is short, the payment is marked `failed` and no votes are added.
+- **Payouts** (organizer and platform) follow the same idea: the money is reserved first, the Bachs payout starts, and `payout.paid` or `payout.failed` finishes it. A failed payout gives the money back.
 
 ---
 
-## 13. Security
+## 14. Security
 
-- **Passwords** are hashed with bcrypt and never stored in plain text.
-- **Login** uses signed JWT tokens that expire (60 minutes by default).
-- **Prices are set on the server**, so voters can't change what they pay.
-- **Webhooks are verified** with Bachs's `verif-hash` header, and every payment is then re-checked against Bachs's API.
-- **Organizer-only actions** (editing campaigns, adding candidates, seeing earnings) check that you own the campaign.
-- **CORS** only allows the configured `FRONTEND_URL`.
-- **API docs** (`/docs`) are switched off when `APP_ENV=production`.
+- Passwords hashed with bcrypt; logins use expiring JWTs.
+- Prices are calculated on the server only.
+- Webhooks are checked with Bachs' HMAC-SHA256 signature (with a 5-minute replay window), and every payment or payout is re-fetched from Bachs before anything changes.
+- Role checks: only the creator sees money and withdraws; admins manage content only; only `PLATFORM_ADMIN_EMAILS` can touch platform money.
+- Withdrawals lock the balance while they're created, so two clicks can't withdraw the same money twice.
+- Account names are confirmed with the bank before any payout.
+- Uploads are limited to real image files of 5 MB or less.
+- CORS only allows `FRONTEND_URL`; `/docs` is off in production.
 
 ---
 
-## 14. Deployment
+## 15. Deployment
 
-| Part | Suggested host | Notes |
+| Part | Host | Notes |
 |---|---|---|
-| Frontend | **Vercel** | Set `NEXT_PUBLIC_API_URL` to the live API. |
-| Backend | **Render**, **Railway** or **Fly.io** | Start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Set every backend env var and `APP_ENV=production`. |
-| Database | **Supabase** | Already hosted. |
+| Frontend | **Vercel** | Root directory `frontend`. Set `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_SITE_URL`. Keep Next.js on a patched version; Vercel blocks vulnerable ones. |
+| Backend | **Vercel** (or Render/Railway/Fly with the Dockerfile) | Root directory `backend`. Vercel finds `app/main.py`. Set every backend env var. |
+| Database | **Supabase** | Use the pooler connection string. |
 
 After deploying:
-1. Set `FRONTEND_URL` in the backend to the Vercel URL, otherwise browsers will get CORS errors.
-2. In the Bachs dashboard, set the webhook URL to `https://<your-api>/webhooks/Bachs` and the secret hash to match `Bachs_WEBHOOK_SECRET`.
-3. Switch Bachs from **test** to **live** keys when you're ready for real money.
+1. Set `FRONTEND_URL` on the backend to the exact frontend URL (no trailing `/`), or browsers get CORS errors.
+2. In the Bachs dashboard, add a webhook endpoint `https://<your-api>/webhooks/bachs` with the events `collection.succeeded`, `payout.paid` and `payout.failed`, and put its signing secret in `BACHS_WEBHOOK_SECRET`.
+3. Add your email to `PLATFORM_ADMIN_EMAILS`.
+4. When you're ready for real money: verify your business on Bachs, then switch to the live key and a **live** webhook endpoint.
 
 ---
 
-## 15. Known limitations & roadmap
+## 16. Testing payments (Bachs sandbox)
 
-| Item | Status | Notes |
-|---|---|---|
-| Public campaign page needs no login | ⚠️ Backend fix needed | `GET /campaigns/{id}` currently rejects visitors with no token. The frontend works around this by rebuilding the page from the list and results endpoints, but candidate photos and bios are missing until the backend allows anonymous access. |
-| "My campaigns" endpoint | 🔜 Planned | The dashboard currently loads up to 200 campaigns and filters for yours. |
-| Withdrawals | 🔜 Planned | The table exists; the API endpoint and Bachs payout are still to build. |
-| Edit or delete positions and candidates | 🔜 Planned | They can only be added for now. |
-| Change price after creation | ❌ Not allowed | Keeps things fair for people who have already voted. |
-| Photo upload | 🔜 Planned | Candidates use an image link for now. |
-| Password reset | 🔜 Planned | |
-| Automatic start/end by date | 🔜 Planned | Dates are shown, but status is changed by hand for now. |
+1. Switch the Bachs dashboard to **Sandbox**, use the `sk_sandbox_…` key, and add a sandbox webhook endpoint.
+2. Vote on a live campaign and pay with any card number, e.g. `4242 4242 4242 4242` (any future expiry and any CVV).
+3. Failure cards: `4000000000000002` (declined) and `4000000000009995` (insufficient funds).
+4. Check: the callback page shows success, the vote count goes up, a notification appears, and earnings increase.
+5. Withdraw from the campaign, and from the Platform earnings page. No real money moves in the sandbox.
+6. If something doesn't update, look at **Developer Portal → Events** in Bachs (status codes, **Retry**) and your backend logs.
 
 ---
 
-## 16. Glossary
+## 17. Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `prepared statement … does not exist / already exists` | The Supabase pooler needs `statement_cache_size=0` (already set in `database.py`). Restart the server fully. |
+| `column … does not exist` | Migrations haven't run on this database. Run `python check_db.py --migrate`. |
+| CORS error in the browser | `FRONTEND_URL` on the backend doesn't exactly match the site URL. Redeploy after changing it. |
+| `password cannot be longer than 72 bytes` | `bcrypt` isn't pinned. Keep `bcrypt==4.0.1` in `requirements.txt`. |
+| `email-validator is not installed` | Use `pydantic[email]` in `requirements.txt`. |
+| "Confirming your payment…" forever | The Bachs webhook isn't reaching the API. Check the endpoint URL, events and secret in Bachs. |
+| `amount must be at least 100.00 NGN` | Bachs' ₦100 minimum. Buy more votes, or raise the price. |
+| Vercel "Vulnerable version of Next.js" | Upgrade Next.js (`pnpm add next@<patched>`) and push the lockfile. |
+
+---
+
+## 18. Roadmap
+
+| Item | Status |
+|---|---|
+| Edit or delete positions, candidates and awards | 🔜 Planned |
+| Email and SMS alerts (votes, invites, payouts) | 🔜 Planned |
+| Automatic start and end by date | 🔜 Planned |
+| Password reset | 🔜 Planned |
+| Exact Bachs fees per payment (instead of the 1.5% estimate) | 🔜 Planned |
+| Change price after creation | ❌ Not allowed, to keep it fair for people who already voted |
+
+---
+
+## 19. Glossary
 
 | Word | Meaning |
 |---|---|
 | **Campaign** | One contest, e.g. "Campus Queen 2026" |
-| **Position / Post** | A category inside a campaign, e.g. "Most Beautiful Girl". (The code calls these `posts`.) |
-| **Candidate** | A person you can vote for in a position |
-| **Kobo** | 1/100 of a naira. All money is stored in kobo. |
-| **tx_ref** | VotePay's unique payment reference, e.g. `VPAY-3F9A…` |
-| **Webhook** | A message Bachs's servers send to VotePay when a payment finishes |
-| **JWT** | The login token the website keeps after you sign in |
-| **Platform fee** | VotePay's 10% share of each payment |
+| **Position / Post** | A category in a campaign, e.g. "Most Beautiful Girl" |
+| **Candidate** | Someone you can vote for |
+| **Award sale** | A campaign where each award has a price and the first to pay wins |
+| **Platform fee** | VotePay's 10% share of each payment (see section 6) |
+| **Kobo** | 1/100 of a naira; all money is stored in kobo |
+| **tx_ref** | VotePay's payment reference (`VPAY-…` for votes, `VPAW-…` for awards) |
+| **Webhook** | A message Bachs sends to VotePay when a payment or payout finishes |
+| **Payout** | Money sent from the Bachs balance to a bank account (`VPW-…` organizer, `VPP-…` platform) |
 
 ---
 

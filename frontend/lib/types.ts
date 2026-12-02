@@ -10,6 +10,8 @@ export interface Me {
   full_name: string;
   phone: string | null;
   is_active: boolean;
+  /** True for the VotePay owner (backend PLATFORM_ADMIN_EMAILS) */
+  is_platform_admin?: boolean;
 }
 
 export interface TokenResponse {
@@ -26,6 +28,7 @@ export interface Campaign {
   vote_price_kobo: number;
   vote_price_naira: Money;
   campaign_type: CampaignType;
+  cover_image_url: string | null;
   status: CampaignStatus;
   starts_at: string | null;
   ends_at: string | null;
