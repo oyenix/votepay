@@ -9,12 +9,20 @@ from fastapi import APIRouter, HTTPException, status
 
 from app.config import get_settings
 from app.dependencies import DbConn
+from app.routers.webhooks import confirm_vote_payment
 from app.schemas.vote import (
     TransactionStatusOut,
     VoteInitiateRequest,
     VoteInitiateResponse,
 )
-from app.services.bachs import BachsError, clean_ref, initiate_payment
+from app.services.bachs import (
+    MIN_CHARGE_KOBO,
+    BachsError,
+    checkout_id_from,
+    clean_ref,
+    initiate_payment,
+    paid_charge_for_checkout,
+)
 
 router = APIRouter()
 
@@ -77,6 +85,13 @@ async def initiate_vote(
     vote_price_kobo: int = campaign["vote_price_kobo"]
     amount_kobo = vote_price_kobo * body.vote_quantity
 
+    if amount_kobo < MIN_CHARGE_KOBO:
+        need = -(-MIN_CHARGE_KOBO // vote_price_kobo)  # round up
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"The minimum payment is ₦100. Please buy at least {need} votes.",
+        )
+
     platform_fee_kobo = int(amount_kobo * settings.platform_fee_percent / 100)
     organizer_amount_kobo = amount_kobo - platform_fee_kobo
 
@@ -108,7 +123,7 @@ async def initiate_vote(
 
     # ── 5. Get Bachs checkout link ────────────────────────────────────────────
     try:
-        payment_link = await initiate_payment(
+        payment_link, checkout_id = await initiate_payment(
             tx_ref=tx_ref,
             amount_naira=float(amount_naira),
             customer_email=body.voter_email,
@@ -125,6 +140,14 @@ async def initiate_vote(
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Couldn't start the payment: {exc}",
+        )
+
+    # Remember the checkout so the status page can ask Bachs directly if the
+    # webhook is late. (The webhook later replaces it with the charge id.)
+    if checkout_id:
+        await conn.execute(
+            "UPDATE vote_transactions SET flw_transaction_id = $1 WHERE tx_ref = $2 AND status = 'pending'",
+            checkout_id, tx_ref,
         )
 
     return VoteInitiateResponse(
@@ -146,18 +169,28 @@ async def get_vote_status(tx_ref: str, conn: DbConn) -> TransactionStatusOut:
     """Return the current processing status of a vote transaction.
 
     Clients may poll this endpoint while waiting for the Bachs webhook
-    to confirm payment.  Returns ``404`` if the reference is unknown.
+    to confirm payment. If the webhook hasn't arrived, this also checks the
+    checkout with Bachs directly. Returns ``404`` if the reference is unknown.
     """
+    raw_ref = tx_ref
     tx_ref = clean_ref(tx_ref)
-    row = await conn.fetchrow(
-        """
-        SELECT tx_ref, status, vote_quantity, candidate_id, campaign_id, amount_kobo
-        FROM vote_transactions WHERE tx_ref = $1
-        """,
-        tx_ref,
-    )
+    row = await _status_row(conn, tx_ref)
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+
+    # Backup for a late or missing webhook: ask Bachs whether this checkout
+    # was paid, and if so credit it exactly as the webhook would.
+    if row["status"] == "pending":
+        stored = row["flw_transaction_id"] or ""
+        checkout_id = stored if stored.startswith("chk_") else checkout_id_from(raw_ref)
+        if checkout_id:
+            charge_id = await paid_charge_for_checkout(checkout_id)
+            if charge_id:
+                try:
+                    await confirm_vote_payment(conn, tx_ref, charge_id)
+                except HTTPException:
+                    pass  # couldn't verify right now; the next poll tries again
+                row = await _status_row(conn, tx_ref)
 
     return TransactionStatusOut(
         tx_ref=row["tx_ref"],
@@ -166,4 +199,14 @@ async def get_vote_status(tx_ref: str, conn: DbConn) -> TransactionStatusOut:
         candidate_id=str(row["candidate_id"]),
         campaign_id=str(row["campaign_id"]),
         amount_naira=Decimal(row["amount_kobo"]) / 100,
+    )
+
+
+async def _status_row(conn, tx_ref: str):
+    return await conn.fetchrow(
+        """
+        SELECT tx_ref, status, vote_quantity, candidate_id, campaign_id, amount_kobo, flw_transaction_id
+        FROM vote_transactions WHERE tx_ref = $1
+        """,
+        tx_ref,
     )

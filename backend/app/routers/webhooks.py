@@ -91,9 +91,22 @@ async def bachs_webhook(
 
     # Award purchases use their own table and rules.
     if tx_ref.startswith("VPAW-"):
-        return await _handle_award_payment(conn, tx_ref, charge_id)
+        return await confirm_award_payment(conn, tx_ref, charge_id)
+    return await confirm_vote_payment(conn, tx_ref, charge_id)
 
-    # ── 3. Look up our pending transaction ────────────────────────────────────
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Votes
+# ─────────────────────────────────────────────────────────────────────────────
+
+async def confirm_vote_payment(conn, tx_ref: str, charge_id: str) -> dict:
+    """Credit a vote purchase once Bachs confirms the payment.
+
+    Called by the webhook, and by ``GET /votes/status`` as a backup when the
+    webhook is late. Safe to call more than once: only a ``pending``
+    transaction is ever credited.
+    """
+    # ── 1. Look up our pending transaction ────────────────────────────────────
     tx_row = await conn.fetchrow(
         "SELECT * FROM vote_transactions WHERE tx_ref = $1",
         tx_ref,
@@ -103,7 +116,7 @@ async def bachs_webhook(
         logger.warning("Webhook for unknown tx_ref=%s; ignoring", tx_ref)
         return {"status": "unknown_ref"}
 
-    # ── 4. Idempotency guard ──────────────────────────────────────────────────
+    # ── 2. Idempotency guard ──────────────────────────────────────────────────
     if tx_row["status"] == "successful":
         logger.info("tx_ref=%s already processed; skipping", tx_ref)
         return {"status": "already_processed"}
@@ -114,7 +127,7 @@ async def bachs_webhook(
         )
         return {"status": "terminal_state", "current_status": tx_row["status"]}
 
-    # ── 5. Verify with the Bachs API ──────────────────────────────────────────
+    # ── 3. Verify with the Bachs API ──────────────────────────────────────────
     # Never trust the webhook payload alone — re-verify against the API.
     try:
         verified = await verify_transaction(
@@ -133,7 +146,7 @@ async def bachs_webhook(
             """
             UPDATE vote_transactions
             SET status = 'failed', flw_transaction_id = $1, webhook_received_at = $2
-            WHERE tx_ref = $3
+            WHERE tx_ref = $3 AND status = 'pending'
             """,
             charge_id,
             datetime.now(tz=timezone.utc),
@@ -142,14 +155,15 @@ async def bachs_webhook(
         logger.warning("tx_ref=%s failed Bachs verification", tx_ref)
         return {"status": "payment_failed"}
 
-    # ── 6. Credit votes atomically ────────────────────────────────────────────
+    # ── 4. Credit votes atomically ────────────────────────────────────────────
     # The UPDATE fires two database triggers:
     #   • trg_sync_candidate_votes   → increments candidates.vote_count
     #   • trg_sync_campaign_earnings → increments campaign totals
-    # All changes happen in the same transaction so they cannot diverge.
+    # Only one caller can win the "status = 'pending'" race, so votes are
+    # never counted twice even if the webhook and the status page arrive together.
     # (flw_transaction_id keeps its old column name; it now holds the Bachs charge id.)
     async with conn.transaction():
-        await conn.execute(
+        result = await conn.execute(
             """
             UPDATE vote_transactions
             SET
@@ -162,6 +176,8 @@ async def bachs_webhook(
             datetime.now(tz=timezone.utc),
             tx_ref,
         )
+    if result.endswith(" 0"):
+        return {"status": "already_processed"}
 
     cand = await conn.fetchrow(
         "SELECT c.name, p.title FROM candidates c JOIN posts p ON p.id = c.post_id WHERE c.id = $1",
@@ -272,8 +288,11 @@ async def _handle_payout_webhook(conn, data: dict) -> dict:
 # Award purchases
 # ─────────────────────────────────────────────────────────────────────────────
 
-async def _handle_award_payment(conn, tx_ref: str, charge_id: str) -> dict:
+async def confirm_award_payment(conn, tx_ref: str, charge_id: str) -> dict:
     """Give the award to the buyer's chosen winner once payment is confirmed.
+
+    Called by the webhook, and by ``GET /awards/status`` as a backup when the
+    webhook is late.
 
     - Still unclaimed → winner is set, purchase ``successful`` (the DB trigger
       adds the money to campaign earnings with the usual 90/10 split).
@@ -311,6 +330,13 @@ async def _handle_award_payment(conn, tx_ref: str, charge_id: str) -> dict:
             "SELECT id, title, winner_name FROM awards WHERE id = $1 FOR UPDATE",
             purchase["award_id"],
         )
+        # The webhook and the status page can both get here for the same
+        # payment; whoever is second sees it is no longer pending and stops.
+        still_pending = await conn.fetchval(
+            "SELECT status = 'pending' FROM award_purchases WHERE tx_ref = $1 FOR UPDATE", tx_ref,
+        )
+        if not still_pending:
+            return {"status": "already_processed"}
         if award["winner_name"] is None:
             await conn.execute(
                 "UPDATE awards SET winner_name = $1, won_at = $2 WHERE id = $3",

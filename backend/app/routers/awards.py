@@ -29,7 +29,15 @@ from app.schemas.award import (
     AwardOut,
     AwardPurchaseStatus,
 )
-from app.services.bachs import BachsError, clean_ref, initiate_payment
+from app.routers.webhooks import confirm_award_payment
+from app.services.bachs import (
+    MIN_CHARGE_KOBO,
+    BachsError,
+    checkout_id_from,
+    clean_ref,
+    initiate_payment,
+    paid_charge_for_checkout,
+)
 
 router = APIRouter()
 
@@ -160,6 +168,11 @@ async def buy_award(award_id: str, body: AwardBuyRequest, conn: DbConn) -> Award
             )
 
         amount_kobo = award["price_kobo"]
+        if amount_kobo < MIN_CHARGE_KOBO:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="This award costs less than ₦100, the minimum online payment. Ask the organizer to raise the price.",
+            )
         platform_fee_kobo = int(amount_kobo * settings.platform_fee_percent / 100)
         await conn.execute(
             """
@@ -174,7 +187,7 @@ async def buy_award(award_id: str, body: AwardBuyRequest, conn: DbConn) -> Award
 
     # ── 2. Payment link (expires with the hold) ──────────────────────────────
     try:
-        link = await initiate_payment(
+        link, checkout_id = await initiate_payment(
             tx_ref=tx_ref,
             amount_naira=amount_kobo / 100,
             customer_email=str(body.buyer_email),
@@ -189,6 +202,14 @@ async def buy_award(award_id: str, body: AwardBuyRequest, conn: DbConn) -> Award
         # Release the hold so the next person can try.
         await conn.execute("UPDATE award_purchases SET status = 'failed', note = $1 WHERE tx_ref = $2", str(exc), tx_ref)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Couldn't start the payment. Please try again.")
+
+    # Remember the checkout so the status page can ask Bachs directly if the
+    # webhook is late. (The webhook later replaces it with the charge id.)
+    if checkout_id:
+        await conn.execute(
+            "UPDATE award_purchases SET flw_transaction_id = $1 WHERE tx_ref = $2 AND status = 'pending'",
+            checkout_id, tx_ref,
+        )
 
     return AwardBuyResponse(
         tx_ref=tx_ref,
@@ -206,17 +227,26 @@ async def buy_award(award_id: str, body: AwardBuyRequest, conn: DbConn) -> Award
     summary="Poll the status of an award purchase",
 )
 async def award_purchase_status(tx_ref: str, conn: DbConn) -> AwardPurchaseStatus:
+    raw_ref = tx_ref
     tx_ref = clean_ref(tx_ref)
-    row = await conn.fetchrow(
-        """
-        SELECT p.tx_ref, p.status, p.winner_name, p.amount_kobo, p.campaign_id, p.note, a.title
-        FROM award_purchases p JOIN awards a ON a.id = p.award_id
-        WHERE p.tx_ref = $1
-        """,
-        tx_ref,
-    )
+    row = await _purchase_row(conn, tx_ref)
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Purchase not found")
+
+    # Backup for a late or missing webhook: ask Bachs whether this checkout
+    # was paid, and if so finish it exactly as the webhook would.
+    if row["status"] == "pending":
+        stored = row["flw_transaction_id"] or ""
+        checkout_id = stored if stored.startswith("chk_") else checkout_id_from(raw_ref)
+        if checkout_id:
+            charge_id = await paid_charge_for_checkout(checkout_id)
+            if charge_id:
+                try:
+                    await confirm_award_payment(conn, tx_ref, charge_id)
+                except HTTPException:
+                    pass  # couldn't verify right now; the next poll tries again
+                row = await _purchase_row(conn, tx_ref)
+
     return AwardPurchaseStatus(
         tx_ref=row["tx_ref"],
         status=row["status"],
@@ -225,4 +255,16 @@ async def award_purchase_status(tx_ref: str, conn: DbConn) -> AwardPurchaseStatu
         amount_naira=Decimal(row["amount_kobo"]) / 100,
         campaign_id=str(row["campaign_id"]),
         note=row["note"],
+    )
+
+
+async def _purchase_row(conn, tx_ref: str):
+    return await conn.fetchrow(
+        """
+        SELECT p.tx_ref, p.status, p.winner_name, p.amount_kobo, p.campaign_id, p.note,
+               p.flw_transaction_id, a.title
+        FROM award_purchases p JOIN awards a ON a.id = p.award_id
+        WHERE p.tx_ref = $1
+        """,
+        tx_ref,
     )

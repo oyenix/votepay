@@ -18,6 +18,7 @@ https://sandbox-api.bachs.io, everything else uses https://api.bachs.io.
 import hashlib
 import hmac
 import logging
+import re
 import time
 from decimal import Decimal
 
@@ -29,6 +30,9 @@ logger = logging.getLogger(__name__)
 
 SANDBOX_URL = "https://sandbox-api.bachs.io"
 LIVE_URL = "https://api.bachs.io"
+
+# Bachs won't create a checkout for less than ₦100.00.
+MIN_CHARGE_KOBO = 10_000
 
 
 class BachsError(RuntimeError):
@@ -116,6 +120,12 @@ def clean_ref(tx_ref: str) -> str:
     return tx_ref.split("?")[0].split("&")[0].strip()
 
 
+def checkout_id_from(raw: str | None) -> str | None:
+    """Pull ``chk_...`` out of a reference that had ``?checkout_id=chk_...`` glued on."""
+    m = re.search(r"checkout_id=(chk_[A-Za-z0-9_]+)", raw or "")
+    return m.group(1) if m else None
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Collections (votes and award purchases)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -131,11 +141,13 @@ async def initiate_payment(
     redirect_path: str = "/vote/callback",
     cancel_path: str = "/",
     session_minutes: int | None = None,
-) -> str:
-    """Create a Bachs hosted checkout session and return its URL.
+) -> tuple[str, str]:
+    """Create a Bachs hosted checkout session. Returns ``(checkout_url, checkout_id)``.
 
     Our ``tx_ref`` is sent as the checkout ``reference`` and comes back on the
-    ``collection.succeeded`` webhook, which is how we match the payment.
+    ``collection.succeeded`` webhook, which is how we match the payment. The
+    ``checkout_id`` is saved so the status page can ask Bachs directly if the
+    webhook is late.
     """
     settings = get_settings()
     customer: dict = {"email": customer_email, "name": customer_name}
@@ -156,7 +168,25 @@ async def initiate_payment(
     if not url:
         logger.error("Bachs checkout response had no checkout_url: %s", data)
         raise BachsError("The payment provider didn't return a checkout link.")
-    return str(url)
+    return str(url), str(data.get("checkout_id") or "")
+
+
+async def paid_charge_for_checkout(checkout_id: str) -> str | None:
+    """Return the payment id if this checkout has been paid, else ``None``.
+
+    Used as a backup when the webhook hasn't arrived. Never raises: any
+    problem just means "not confirmed yet".
+    """
+    try:
+        session = await _request("GET", f"/v1/checkout-sessions/{checkout_id}")
+    except BachsError:
+        return None
+    if not isinstance(session, dict):
+        return None
+    paid = str(session.get("status", "")).lower() == "completed" or str(session.get("payment_status", "")).lower() == "succeeded"
+    charge = session.get("charge") or {}
+    payment_id = charge.get("payment_id") or charge.get("charge_id") or charge.get("id")
+    return str(payment_id) if paid and payment_id else None
 
 
 async def verify_transaction(
