@@ -1,0 +1,226 @@
+# File: backend/app/routers/awards.py
+"""Awards router — award-sales campaigns.
+
+An award (e.g. "Tallest Guy in Class") has a fixed price. The first person to
+pay for it wins it, and the name they typed becomes the winner.
+
+How double-buying is prevented:
+1. Clicking Buy puts a 15-minute hold on the award (a ``pending`` purchase with
+   ``expires_at``). While that hold is active nobody else can start paying.
+2. The Flutterwave checkout link itself expires after 15 minutes.
+3. If a payment still arrives after someone else has already won (very rare,
+   e.g. a delayed bank transfer), the webhook refunds it automatically.
+"""
+
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException, status
+
+from app import activity
+from app.config import get_settings
+from app.dependencies import CurrentUser, DbConn
+from app.permissions import require_role
+from app.schemas.award import (
+    AwardBuyRequest,
+    AwardBuyResponse,
+    AwardCreate,
+    AwardOut,
+    AwardPurchaseStatus,
+)
+from app.services.flutterwave import initiate_payment
+
+router = APIRouter()
+
+HOLD_MINUTES = 15
+TX_PREFIX = "VPAW-"
+
+
+def _award_out(row) -> AwardOut:
+    if row["winner_name"]:
+        state, until = "won", None
+    elif row["reserved_until"]:
+        state, until = "reserved", row["reserved_until"]
+    else:
+        state, until = "available", None
+    return AwardOut(
+        id=str(row["id"]),
+        campaign_id=str(row["campaign_id"]),
+        title=row["title"],
+        description=row["description"],
+        price_naira=Decimal(row["price_kobo"]) / 100,
+        sort_order=row["sort_order"],
+        status=state,
+        winner_name=row["winner_name"],
+        won_at=row["won_at"],
+        reserved_until=until,
+        created_at=row["created_at"],
+    )
+
+
+_AWARDS_SQL = """
+    SELECT a.*,
+           (SELECT max(p.expires_at) FROM award_purchases p
+             WHERE p.award_id = a.id AND p.status = 'pending' AND p.expires_at > NOW()) AS reserved_until
+    FROM awards a
+    WHERE {where}
+    ORDER BY a.sort_order, a.created_at
+"""
+
+
+async def list_awards_for(conn, campaign_id: str) -> list[AwardOut]:
+    """Awards of one campaign with live status (used by the campaign page)."""
+    rows = await conn.fetch(_AWARDS_SQL.format(where="a.campaign_id = $1"), campaign_id)
+    return [_award_out(r) for r in rows]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Organizer: add awards
+# ─────────────────────────────────────────────────────────────────────────────
+
+@router.post(
+    "/campaigns/{campaign_id}/awards",
+    response_model=AwardOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add an award for sale (owner or admin)",
+)
+async def create_award(campaign_id: str, body: AwardCreate, conn: DbConn, current_user: CurrentUser) -> AwardOut:
+    campaign, _ = await require_role(conn, campaign_id, current_user)
+    if campaign["campaign_type"] != "awards":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Awards can only be added to an award-sales campaign",
+        )
+    row = await conn.fetchrow(
+        """
+        INSERT INTO awards (campaign_id, title, description, price_kobo, sort_order)
+        VALUES ($1, $2, $3, $4, $5)
+        RETURNING *, NULL::timestamptz AS reserved_until
+        """,
+        campaign_id, body.title.strip(), body.description, int(body.price_naira * 100), body.sort_order,
+    )
+    await activity.log(
+        conn, campaign_id, "content",
+        f"{current_user['full_name']} added the award “{body.title.strip()}” (₦{body.price_naira:,.2f})",
+    )
+    return _award_out(row)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Public: buy an award
+# ─────────────────────────────────────────────────────────────────────────────
+
+@router.post(
+    "/awards/{award_id}/buy",
+    response_model=AwardBuyResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Reserve an award for 15 minutes and get a payment link",
+)
+async def buy_award(award_id: str, body: AwardBuyRequest, conn: DbConn) -> AwardBuyResponse:
+    settings = get_settings()
+    tx_ref = f"{TX_PREFIX}{uuid4().hex[:20].upper()}"
+    expires_at = datetime.now(tz=timezone.utc) + timedelta(minutes=HOLD_MINUTES)
+
+    # ── 1. Check and reserve under a row lock (no two holds at once) ─────────
+    async with conn.transaction():
+        award = await conn.fetchrow(
+            """
+            SELECT a.*, c.status AS campaign_status, c.campaign_type
+            FROM awards a JOIN campaigns c ON c.id = a.campaign_id
+            WHERE a.id = $1
+            FOR UPDATE OF a
+            """,
+            award_id,
+        )
+        if award is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Award not found")
+        if award["campaign_status"] != "active":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"This campaign isn't selling awards right now (status: {award['campaign_status']})",
+            )
+        if award["winner_name"]:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Sorry, this award has already been won by {award['winner_name']}",
+            )
+        hold_until = await conn.fetchval(
+            """
+            SELECT max(expires_at) FROM award_purchases
+            WHERE award_id = $1 AND status = 'pending' AND expires_at > NOW()
+            """,
+            award_id,
+        )
+        if hold_until:
+            minutes = max(1, int((hold_until - datetime.now(tz=timezone.utc)).total_seconds() // 60) + 1)
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Someone is paying for this award right now. If they don't finish, it opens again in about {minutes} min.",
+            )
+
+        amount_kobo = award["price_kobo"]
+        platform_fee_kobo = int(amount_kobo * settings.platform_fee_percent / 100)
+        await conn.execute(
+            """
+            INSERT INTO award_purchases (
+                tx_ref, award_id, campaign_id, buyer_name, buyer_email, buyer_phone, winner_name,
+                amount_kobo, platform_fee_kobo, organizer_amount_kobo, expires_at
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            """,
+            tx_ref, award_id, award["campaign_id"], body.buyer_name, str(body.buyer_email), body.buyer_phone,
+            body.winner_name, amount_kobo, platform_fee_kobo, amount_kobo - platform_fee_kobo, expires_at,
+        )
+
+    # ── 2. Payment link (expires with the hold) ──────────────────────────────
+    try:
+        link = await initiate_payment(
+            tx_ref=tx_ref,
+            amount_naira=amount_kobo / 100,
+            customer_email=str(body.buyer_email),
+            customer_name=body.buyer_name,
+            customer_phone=body.buyer_phone,
+            description=f"Award: {award['title']} for {body.winner_name}",
+            redirect_path="/award/callback",
+            session_minutes=HOLD_MINUTES,
+        )
+    except RuntimeError as exc:
+        # Release the hold so the next person can try.
+        await conn.execute("UPDATE award_purchases SET status = 'failed', note = $1 WHERE tx_ref = $2", str(exc), tx_ref)
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Couldn't start the payment. Please try again.")
+
+    return AwardBuyResponse(
+        tx_ref=tx_ref,
+        payment_link=link,
+        amount_naira=Decimal(amount_kobo) / 100,
+        award_id=award_id,
+        campaign_id=str(award["campaign_id"]),
+        reserved_until=expires_at,
+    )
+
+
+@router.get(
+    "/awards/status/{tx_ref}",
+    response_model=AwardPurchaseStatus,
+    summary="Poll the status of an award purchase",
+)
+async def award_purchase_status(tx_ref: str, conn: DbConn) -> AwardPurchaseStatus:
+    row = await conn.fetchrow(
+        """
+        SELECT p.tx_ref, p.status, p.winner_name, p.amount_kobo, p.campaign_id, p.note, a.title
+        FROM award_purchases p JOIN awards a ON a.id = p.award_id
+        WHERE p.tx_ref = $1
+        """,
+        tx_ref,
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Purchase not found")
+    return AwardPurchaseStatus(
+        tx_ref=row["tx_ref"],
+        status=row["status"],
+        award_title=row["title"],
+        winner_name=row["winner_name"],
+        amount_naira=Decimal(row["amount_kobo"]) / 100,
+        campaign_id=str(row["campaign_id"]),
+        note=row["note"],
+    )

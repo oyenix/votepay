@@ -1,0 +1,12 @@
+<!-- File: frontend/public/logo.svg -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <g transform="rotate(-12 32 20)">
+    <rect x="22" y="5" width="19" height="25" rx="3.5" fill="#FFF6E5" stroke="#0D0D0D" stroke-width="2.5"/>
+    <path d="M26.5 15.5l4 4 6.5-8" fill="none" stroke="#0D0D0D" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <rect x="9" y="25" width="46" height="33" rx="8" fill="#0D0D0D"/>
+  <rect x="21" y="28.5" width="22" height="3.5" rx="1.75" fill="#2E2E33"/>
+  <path d="M4 47c4 9 22 9 40-1" fill="none" stroke="#9BE11E" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M20 40l8.5 9.5L46 31" fill="none" stroke="#C6FF3D" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M49 4l-1.5 7M57 9l-6 5" fill="none" stroke="#9BE11E" stroke-width="3" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,157 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+  body {
+    @apply bg-paper font-sans text-base leading-relaxed text-ink antialiased;
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply font-display tracking-tight;
+  }
+  ::selection {
+    @apply bg-brand text-ink;
+  }
+  :focus-visible {
+    @apply outline-none ring-[3px] ring-grape ring-offset-2 ring-offset-paper;
+  }
+}
+
+@layer components {
+  .container-x {
+    @apply mx-auto w-full max-w-content px-5 md:px-8;
+  }
+  .h1 {
+    @apply font-display text-[44px] font-extrabold leading-[0.95] tracking-[-0.035em] md:text-[76px];
+  }
+  .h2 {
+    @apply font-display text-[32px] font-extrabold leading-[1] tracking-[-0.03em] md:text-[48px];
+  }
+  .h3 {
+    @apply font-display text-xl font-bold tracking-[-0.01em] md:text-[23px];
+  }
+  .num {
+    @apply font-display tabular-nums;
+  }
+
+  /* Chunky buttons with a hard shadow that "presses" on click */
+  .btn {
+    @apply inline-flex h-12 select-none items-center justify-center gap-2 whitespace-nowrap rounded-full border-2 border-ink px-6 text-[15px] font-bold shadow-pop transition-all duration-150 hover:-translate-x-px hover:-translate-y-px hover:shadow-[5px_5px_0_0_#0D0D0D] active:translate-x-[3px] active:translate-y-[3px] active:shadow-none disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none;
+  }
+  .btn-sm {
+    @apply h-10 px-4 text-sm;
+  }
+  .btn-primary {
+    @apply bg-brand text-ink;
+  }
+  .btn-secondary {
+    @apply bg-white text-ink;
+  }
+  .btn-ghost {
+    @apply border-transparent bg-transparent text-ink shadow-none hover:bg-ink/5 hover:shadow-none active:translate-x-0 active:translate-y-0;
+  }
+  .btn-dark {
+    @apply bg-ink text-brand;
+  }
+  .btn-grape {
+    @apply bg-grape text-white;
+  }
+  .btn-pink {
+    @apply bg-bubble text-ink;
+  }
+  .btn-danger {
+    @apply bg-danger text-white;
+  }
+  .btn-danger-outline {
+    @apply bg-white text-danger;
+  }
+  .btn-outline-light {
+    @apply bg-white text-ink;
+  }
+
+  .card {
+    @apply rounded-[22px] border-2 border-ink bg-card shadow-card;
+  }
+  .card-hover {
+    @apply transition-all duration-200 hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-lift;
+  }
+
+  .label {
+    @apply mb-1.5 block text-sm font-bold text-ink;
+  }
+  .input {
+    @apply h-12 w-full rounded-2xl border-2 border-ink bg-white px-4 text-[15px] font-medium text-ink transition-shadow placeholder:font-normal placeholder:text-muted/70 focus:shadow-[4px_4px_0_0_#8B5CF6] focus:outline-none focus:ring-0;
+  }
+  textarea.input {
+    @apply h-auto min-h-[110px] py-3;
+  }
+  .input-error {
+    @apply border-danger focus:shadow-[4px_4px_0_0_#FF4D4D];
+  }
+  .field-error {
+    @apply mt-1.5 text-[13px] font-semibold text-danger;
+  }
+  .helper {
+    @apply mt-1.5 text-[13px] text-muted;
+  }
+
+  .skeleton {
+    @apply animate-pulse rounded-xl bg-ink/10;
+  }
+
+  .tab {
+    @apply whitespace-nowrap rounded-full border-2 border-transparent px-4 py-1.5 text-sm font-bold text-muted transition-colors hover:text-ink;
+  }
+  .tab-active {
+    @apply border-ink bg-ink text-brand hover:text-brand;
+  }
+
+  /* Tilted label that looks stuck on */
+  .sticker {
+    @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border-2 border-ink px-3.5 py-1.5 font-display text-sm font-bold shadow-pop;
+  }
+
+  /* Marker-pen highlight behind a word */
+  .marker {
+    @apply relative isolate inline-block;
+  }
+  .marker::before {
+    content: "";
+    @apply absolute -inset-x-2 bottom-[0.06em] top-[0.18em] -z-10 -rotate-1 rounded-lg bg-brand;
+  }
+}
+
+.bg-grid {
+  background-image: linear-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.06) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+.bg-dots {
+  background-image: radial-gradient(rgba(13, 13, 13, 0.16) 1.4px, transparent 1.4px);
+  background-size: 22px 22px;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
