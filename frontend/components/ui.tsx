@@ -10,34 +10,17 @@ import { useReducedMotion } from "@/lib/hooks";
 import type { CampaignStatus } from "@/lib/types";
 
 /* ── Logo ─────────────────────────────────────────────────────────────── */
-/** The ballot-box mark on its own (favicon, avatars, loaders). `light` = on a dark background. */
-export function LogoMark({ light = false, className = "h-10 w-10" }: { light?: boolean; className?: string }) {
-  return (
-    <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
-      <g transform="rotate(-12 32 20)">
-        <rect x="22" y="5" width="19" height="25" rx="3.5" fill="#FFF6E5" stroke="#0D0D0D" strokeWidth="2.5" />
-        <path d="M26.5 15.5l4 4 6.5-8" fill="none" stroke="#0D0D0D" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-      </g>
-      <rect
-        x="9" y="25" width="46" height="33" rx="8" fill="#0D0D0D"
-        stroke={light ? "#FFFFFF" : "none"} strokeWidth={light ? 2 : 0}
-      />
-      <rect x="21" y="28.5" width="22" height="3.5" rx="1.75" fill="#2E2E33" />
-      <path d="M4 47c4 9 22 9 40-1" fill="none" stroke="#9BE11E" strokeWidth="3.5" strokeLinecap="round" />
-      <path d="M20 40l8.5 9.5L46 31" fill="none" stroke="#C6FF3D" strokeWidth="6.5" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M49 4l-1.5 7M57 9l-6 5" fill="none" stroke="#9BE11E" strokeWidth="3" strokeLinecap="round" />
-    </svg>
-  );
-}
-
 export function Logo({ light = false, href = "/" }: { light?: boolean; href?: string }) {
   return (
-    <Link href={href} className="group flex items-center gap-1.5" aria-label="VotePay home">
-      <LogoMark light={light} className="h-11 w-11 transition-transform group-hover:-rotate-6" />
-      <span className="font-display text-[24px] font-extrabold leading-none tracking-tight">
-        <span className={light ? "text-white" : "text-ink"}>Vote</span>
-        <span className={light ? "text-brand" : "text-[#7CC414]"}>Pay</span>
-      </span>
+    <Link href={href} className="block shrink-0 transition-transform hover:-rotate-2" aria-label="VotePay home">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={light ? "/logo-light.png" : "/logo.png"}
+        alt="VotePay"
+        width={900}
+        height={264}
+        className="h-11 w-auto md:h-12"
+      />
     </Link>
   );
 }
