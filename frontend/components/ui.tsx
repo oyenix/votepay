@@ -15,7 +15,7 @@ export function Logo({ light = false, href = "/" }: { light?: boolean; href?: st
     <Link href={href} className="block shrink-0 transition-transform hover:-rotate-2" aria-label="VotePay home">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
-        src={light ? "/logo-light.png" : "/logo.png"}
+        src={light ? "/light.png" : "/logo.png"}
         alt="VotePay"
         width={900}
         height={264}
