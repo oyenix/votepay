@@ -829,7 +829,10 @@ const MIN_BID_PRICE = 1000;
 
 function AwardsTab({ campaign, onChanged }: { campaign: CampaignDetail; onChanged: () => void }) {
   const toast = useToast();
+  const params = useSearchParams();
   const awards = [...campaign.awards].sort((a, b) => a.sort_order - b.sort_order);
+  // Auctions (created with ?bidding=1, or already holding bidding awards) start with bidding ticked.
+  const biddingDefault = params.get("bidding") === "1" || awards.some((a) => a.is_bidding);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ title: "", description: "", price: "", sort_order: "0", bidding: false });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -837,7 +840,7 @@ function AwardsTab({ campaign, onChanged }: { campaign: CampaignDetail; onChange
   const minPrice = form.bidding ? MIN_BID_PRICE : MIN_AWARD_PRICE;
 
   function open() {
-    setForm({ title: "", description: "", price: "", sort_order: String(awards.length), bidding: false });
+    setForm({ title: "", description: "", price: "", sort_order: String(awards.length), bidding: biddingDefault });
     setErrors({});
     setShowForm(true);
   }

@@ -1,7 +1,7 @@
 // File: frontend/app/dashboard/new/page.tsx
 "use client";
 
-import { Trophy, Vote } from "lucide-react";
+import { Gavel, Trophy, Vote } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -14,7 +14,10 @@ import type { Campaign, CampaignType } from "@/lib/types";
 
 const MIN_VOTE_PRICE = 50;
 
-const TYPES: { key: CampaignType; title: string; text: string; icon: typeof Vote; bg: string }[] = [
+// "auction" is an award-sales campaign whose awards are sold by bidding.
+type Choice = CampaignType | "auction";
+
+const TYPES: { key: Choice; title: string; text: string; icon: typeof Vote; bg: string }[] = [
   {
     key: "voting",
     title: "Voting",
@@ -29,12 +32,19 @@ const TYPES: { key: CampaignType; title: string; text: string; icon: typeof Vote
     icon: Trophy,
     bg: "bg-gold",
   },
+  {
+    key: "auction",
+    title: "Auction",
+    text: "People bid on awards. The highest bid wins when the campaign ends.",
+    icon: Gavel,
+    bg: "bg-sky",
+  },
 ];
 
 export default function NewCampaignPage() {
   const router = useRouter();
   const toast = useToast();
-  const [type, setType] = useState<CampaignType>("voting");
+  const [type, setType] = useState<Choice>("voting");
   const [form, setForm] = useState({ title: "", description: "", price: "", starts: "", ends: "" });
   const [cover, setCover] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -78,15 +88,17 @@ export default function NewCampaignPage() {
         body: {
           title: form.title.trim(),
           description: form.description.trim() || null,
-          campaign_type: type,
+          campaign_type: type === "voting" ? "voting" : "awards",
           cover_image_url: cover.trim() || null,
           vote_price_naira: type === "voting" ? Number(priceNum.toFixed(2)) : null,
           starts_at: fromLocalInput(form.starts),
           ends_at: fromLocalInput(form.ends),
         },
       });
-      toast(type === "awards" ? "Campaign created. Now add your awards." : "Campaign created. Now add your positions.");
-      router.push(`/dashboard/campaigns/${c.id}?tab=${type === "awards" ? "awards" : "candidates"}`);
+      toast(type === "voting" ? "Campaign created. Now add your positions." : "Campaign created. Now add your awards.");
+      router.push(
+        `/dashboard/campaigns/${c.id}?tab=${type === "voting" ? "candidates" : "awards"}${type === "auction" ? "&bidding=1" : ""}`
+      );
     } catch (err) {
       setFormError((err as Error).message);
       setLoading(false);
@@ -97,13 +109,17 @@ export default function NewCampaignPage() {
     <div className="max-w-[720px]">
       <h1 className="h2">Create a campaign</h1>
       <p className="mt-2 text-muted">
-        {type === "awards" ? "You can add awards and prices after this step." : "You can add positions and candidates after this step."}
+        {type === "voting"
+          ? "You can add positions and candidates after this step."
+          : type === "auction"
+            ? "You can add awards and their minimum bids after this step."
+            : "You can add awards and prices after this step."}
       </p>
 
       <form onSubmit={submit} noValidate className="card mt-8 space-y-6 p-6 md:p-8">
         <fieldset>
           <legend className="label">What kind of campaign?</legend>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             {TYPES.map((t) => {
               const active = type === t.key;
               return (
@@ -195,6 +211,12 @@ export default function NewCampaignPage() {
         {type === "awards" && (
           <p className="rounded-2xl border-2 border-dashed border-ink/30 bg-paper px-4 py-3 text-sm font-medium">
             You&apos;ll set a price for each award on the next screen. You keep 90% of every sale.
+          </p>
+        )}
+        {type === "auction" && (
+          <p className="rounded-2xl border-2 border-dashed border-ink/30 bg-paper px-4 py-3 text-sm font-medium">
+            You&apos;ll set a minimum bid for each award on the next screen. Bidders pay a 70% deposit on their first bid. When
+            the campaign ends, the highest bidder has 48 hours to pay the rest. You keep 90% of the winning bid.
           </p>
         )}
 
