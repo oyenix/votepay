@@ -3,6 +3,7 @@
 
 An award (e.g. "Tallest Guy in Class") has a fixed price. The first person to
 pay for it wins it, and the name they typed becomes the winner.
+(Awards marked ``is_bidding`` are sold by bidding instead; see ``bids.py``.)
 
 How double-buying is prevented:
 1. Clicking Buy puts a 15-minute hold on the award (a ``pending`` purchase with
@@ -45,9 +46,15 @@ HOLD_MINUTES = 15
 TX_PREFIX = "VPAW-"
 
 
+def _naira_or_none(kobo) -> Decimal | None:
+    return None if kobo is None else Decimal(kobo) / 100
+
+
 def _award_out(row) -> AwardOut:
     if row["winner_name"]:
         state, until = "won", None
+    elif row.get("is_bidding"):
+        state, until = "bidding", None
     elif row["reserved_until"]:
         state, until = "reserved", row["reserved_until"]
     else:
@@ -64,14 +71,38 @@ def _award_out(row) -> AwardOut:
         won_at=row["won_at"],
         reserved_until=until,
         created_at=row["created_at"],
+        is_bidding=row.get("is_bidding") or False,
+        bid_state=row.get("bid_state") or "open",
+        bid_count=row.get("bid_count") or 0,
+        highest_bid_naira=_naira_or_none(row.get("highest_kobo")),
+        leader_name=row.get("leader_name"),
+        pay_by=row.get("pay_by"),
+        runner_up_name=row.get("runner_up_name"),
+        runner_up_naira=_naira_or_none(row.get("runner_up_kobo")),
     )
 
 
 _AWARDS_SQL = """
     SELECT a.*,
            (SELECT max(p.expires_at) FROM award_purchases p
-             WHERE p.award_id = a.id AND p.status = 'pending' AND p.expires_at > NOW()) AS reserved_until
+             WHERE p.award_id = a.id AND p.status = 'pending' AND p.expires_at > NOW()) AS reserved_until,
+           -- bidding: every bid whose deposit was ever paid counts
+           (SELECT count(*) FROM award_bids b
+             WHERE b.award_id = a.id AND b.deposit_paid_at IS NOT NULL) AS bid_count,
+           top.amount_kobo AS highest_kobo, top.winner_name AS leader_name,
+           nxt.amount_kobo AS runner_up_kobo, nxt.bidder_name AS runner_up_name
     FROM awards a
+    LEFT JOIN LATERAL (
+        SELECT amount_kobo, winner_name FROM award_bids b
+        WHERE b.award_id = a.id AND b.deposit_paid_at IS NOT NULL
+        ORDER BY amount_kobo DESC, deposit_paid_at ASC LIMIT 1
+    ) top ON a.is_bidding
+    LEFT JOIN LATERAL (
+        -- the runner-up waiting for the creator's decision
+        SELECT amount_kobo, bidder_name FROM award_bids b
+        WHERE b.award_id = a.id AND b.deposit_status = 'paid'
+        ORDER BY amount_kobo DESC, deposit_paid_at ASC LIMIT 1
+    ) nxt ON a.bid_state = 'awaiting_creator'
     WHERE {where}
     ORDER BY a.sort_order, a.created_at
 """
@@ -102,15 +133,16 @@ async def create_award(campaign_id: str, body: AwardCreate, conn: DbConn, curren
         )
     row = await conn.fetchrow(
         """
-        INSERT INTO awards (campaign_id, title, description, price_kobo, sort_order)
-        VALUES ($1, $2, $3, $4, $5)
+        INSERT INTO awards (campaign_id, title, description, price_kobo, sort_order, is_bidding)
+        VALUES ($1, $2, $3, $4, $5, $6)
         RETURNING *, NULL::timestamptz AS reserved_until
         """,
-        campaign_id, body.title.strip(), body.description, int(body.price_naira * 100), body.sort_order,
+        campaign_id, body.title.strip(), body.description, int(body.price_naira * 100), body.sort_order, body.is_bidding,
     )
+    price_text = f"minimum bid ₦{body.price_naira:,.2f}" if body.is_bidding else f"₦{body.price_naira:,.2f}"
     await activity.log(
         conn, campaign_id, "content",
-        f"{current_user['full_name']} added the award “{body.title.strip()}” (₦{body.price_naira:,.2f})",
+        f"{current_user['full_name']} added the award “{body.title.strip()}” ({price_text})",
     )
     return _award_out(row)
 
@@ -152,6 +184,11 @@ async def buy_award(award_id: str, body: AwardBuyRequest, conn: DbConn) -> Award
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Sorry, this award has already been won by {award['winner_name']}",
+            )
+        if award["is_bidding"]:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This award is sold by bidding. Place a bid instead.",
             )
         hold_until = await conn.fetchval(
             """

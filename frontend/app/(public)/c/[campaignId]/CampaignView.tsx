@@ -1,15 +1,17 @@
 // File: frontend/app/(public)/c/[campaignId]/CampaignView.tsx
 "use client";
 
-import { BarChart3, Calendar, Clock, Crown, Info, Link2, Share2, Tag, Trophy, Users } from "lucide-react";
+import { BarChart3, Calendar, Clock, Crown, Gavel, Info, Link2, Share2, Tag, Trophy, Users } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/Toast";
 import { Avatar, CountUp, EmptyState, ProgressBar, StatusBadge } from "@/components/ui";
+import { BidModal } from "@/components/BidModal";
 import { BuyAwardModal } from "@/components/BuyAwardModal";
 import { VoteModal } from "@/components/VoteModal";
 import { ApiError, getPublicCampaign } from "@/lib/api";
+import { myBidOn } from "@/lib/bids";
 import { countdown, firstName, fmtDate, naira } from "@/lib/format";
 import { useFetch, useNow, useTitle } from "@/lib/hooks";
 import type { Award, Candidate, CampaignDetail, Post } from "@/lib/types";
@@ -21,6 +23,7 @@ export default function CampaignView() {
   const now = useNow(1000);
   const [voting, setVoting] = useState<{ candidate: Candidate; post: Post } | null>(null);
   const [buying, setBuying] = useState<Award | null>(null);
+  const [bidding, setBidding] = useState<Award | null>(null);
   const [sharedClosed, setSharedClosed] = useState<string | null>(null);
   const openedFromLink = useRef(false);
   useTitle(campaign ? `${campaign.title} · VotePay` : null);
@@ -214,7 +217,7 @@ export default function CampaignView() {
         )}
 
         {isAwards ? (
-          <AwardsGrid awards={campaign.awards} isActive={isActive} onBuy={setBuying} onExpire={refresh} />
+          <AwardsGrid awards={campaign.awards} isActive={isActive} onBuy={setBuying} onBid={setBidding} onExpire={refresh} />
         ) : posts.length === 0 ? (
           <EmptyState icon={<Users className="h-6 w-6" />} title="The organizer is still adding candidates. Check back soon." />
         ) : (
@@ -233,6 +236,7 @@ export default function CampaignView() {
       </div>
 
       <BuyAwardModal award={buying} campaignTitle={campaign.title} onClose={() => setBuying(null)} />
+      <BidModal award={bidding} campaignTitle={campaign.title} onClose={() => setBidding(null)} />
 
       <VoteModal
         open={!!voting}
@@ -375,11 +379,13 @@ function AwardsGrid({
   awards,
   isActive,
   onBuy,
+  onBid,
   onExpire,
 }: {
   awards: Award[];
   isActive: boolean;
   onBuy: (a: Award) => void;
+  onBid: (a: Award) => void;
   onExpire: () => void;
 }) {
   const now = useNow(1000);
@@ -403,9 +409,13 @@ function AwardsGrid({
   return (
     <section>
       <h2 className="h2">Awards up for grabs</h2>
-      <p className="mt-2 font-medium text-muted">Pay for an award and it&apos;s yours. The first confirmed payment wins.</p>
+      <p className="mt-2 font-medium text-muted">
+        Pay for an award and it&apos;s yours. The first confirmed payment wins.
+        {sorted.some((a) => a.is_bidding) && " Awards marked BIDDING go to the highest bidder when the campaign ends."}
+      </p>
       <div className="mt-6 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
         {sorted.map((a) => {
+          if (a.is_bidding && a.status !== "won") return <BiddingCard key={a.id} a={a} isActive={isActive} onBid={onBid} />;
           const won = a.status === "won";
           const reserved = a.status === "reserved";
           const left = reserved && a.reserved_until ? countdown(a.reserved_until, now) : null;
@@ -460,6 +470,67 @@ function AwardsGrid({
         })}
       </div>
     </section>
+  );
+}
+
+/* ── An award sold by bidding ─────────────────────────────────────────── */
+function BiddingCard({ a, isActive, onBid }: { a: Award; isActive: boolean; onBid: (a: Award) => void }) {
+  const [mine, setMine] = useState<string | null>(null);
+  useEffect(() => setMine(myBidOn(a.id)), [a.id]);
+  const open = a.bid_state === "open";
+  const closedText: Record<string, string> = {
+    awaiting_payment: "Bidding closed. Waiting for the winning bidder to pay.",
+    awaiting_creator: "Bidding closed. The organizer is deciding what happens next.",
+    void: "This award wasn't sold.",
+    unsold: "Bidding closed with no bids.",
+  };
+
+  return (
+    <article className="card card-hover flex flex-col p-5">
+      <div className="flex items-start justify-between gap-3">
+        <span className="flex h-14 w-14 -rotate-6 items-center justify-center rounded-2xl border-2 border-ink bg-gold shadow-pop">
+          <Gavel className="h-7 w-7" />
+        </span>
+        <span className="rounded-full border-2 border-ink bg-sky px-2.5 py-0.5 font-display text-[11px] font-extrabold tracking-wider">
+          {open ? "BIDDING" : "CLOSED"}
+        </span>
+      </div>
+      <h3 className="h3 mt-5">{a.title}</h3>
+      {a.description && <p className="mt-1.5 text-sm font-medium text-muted">{a.description}</p>}
+
+      <div className="mt-auto pt-6">
+        {a.highest_bid_naira != null ? (
+          <>
+            <p className="text-xs font-bold uppercase tracking-wide text-muted">Highest bid</p>
+            <p className="num text-3xl font-extrabold">{naira(a.highest_bid_naira)}</p>
+            <p className="mt-1 text-sm font-medium text-muted">
+              {a.bid_count} {a.bid_count === 1 ? "bid" : "bids"}
+              {a.leader_name ? ` · leading: ${a.leader_name}` : ""}
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="text-xs font-bold uppercase tracking-wide text-muted">Minimum bid</p>
+            <p className="num text-3xl font-extrabold">{naira(a.price_naira)}</p>
+            <p className="mt-1 text-sm font-medium text-muted">No bids yet</p>
+          </>
+        )}
+
+        {!open && <p className="mt-3 rounded-xl bg-paper px-3 py-2 text-sm font-semibold">{closedText[a.bid_state || ""] || "Bidding closed."}</p>}
+
+        {mine ? (
+          <Link href={`/bid/${mine}`} className="btn btn-secondary mt-4 w-full">
+            {open ? "See or raise my bid" : "See my bid"}
+          </Link>
+        ) : (
+          open && (
+            <button className="btn btn-primary mt-4 w-full" onClick={() => onBid(a)} disabled={!isActive}>
+              {isActive ? "Place a bid" : "Bidding not open"}
+            </button>
+          )
+        )}
+      </div>
+    </article>
   );
 }
 

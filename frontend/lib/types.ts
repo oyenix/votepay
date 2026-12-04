@@ -74,10 +74,73 @@ export interface Award {
   description: string | null;
   price_naira: Money;
   sort_order: number;
-  status: "available" | "reserved" | "won";
+  status: "available" | "reserved" | "won" | "bidding";
   winner_name: string | null;
   won_at: string | null;
   reserved_until: string | null;
+  created_at: string;
+  /** Bidding awards: price_naira is the minimum bid. */
+  is_bidding?: boolean;
+  bid_state?: BidState;
+  bid_count?: number;
+  highest_bid_naira?: Money | null;
+  /** Name the top bidder wants on the award */
+  leader_name?: string | null;
+  /** Deadline for the bidder who must pay now */
+  pay_by?: string | null;
+  runner_up_name?: string | null;
+  runner_up_naira?: Money | null;
+}
+
+export type BidState = "open" | "awaiting_payment" | "awaiting_creator" | "sold" | "void" | "unsold";
+
+export interface BidCreateResponse {
+  bid_id: string;
+  /** Private key: needed to see, raise or pay for this bid */
+  key: string;
+  payment_link: string;
+  deposit_naira: Money;
+  amount_naira: Money;
+}
+
+export interface Bid {
+  id: string;
+  award_id: string;
+  award_title: string;
+  campaign_id: string;
+  campaign_title: string;
+  bidder_name: string;
+  winner_name: string;
+  amount_naira: Money;
+  deposit_naira: Money;
+  balance_naira: Money;
+  deposit_status: "pending" | "paid" | "refunding" | "refunded" | "refund_failed" | "forfeited" | "applied" | "failed";
+  balance_status: "none" | "pending" | "paid" | "refunded";
+  award_state: BidState;
+  highest_naira: Money | null;
+  min_next_naira: Money;
+  is_leading: boolean;
+  must_pay: boolean;
+  pay_by: string | null;
+  bidding_ends_at: string | null;
+  note: string | null;
+}
+
+export interface BidPayResponse {
+  payment_link: string;
+  balance_naira: Money;
+}
+
+export interface BidAdmin {
+  id: string;
+  bidder_name: string;
+  bidder_email: string;
+  bidder_phone: string | null;
+  winner_name: string;
+  amount_naira: Money;
+  deposit_naira: Money;
+  deposit_status: Bid["deposit_status"];
+  balance_status: Bid["balance_status"];
   created_at: string;
 }
 

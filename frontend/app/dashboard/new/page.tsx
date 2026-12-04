@@ -58,8 +58,10 @@ export default function NewCampaignPage() {
       else if (priceNum < MIN_VOTE_PRICE) e.price = `Minimum vote price is ${naira(MIN_VOTE_PRICE)}`;
       else if (!/^\d+(\.\d{1,2})?$/.test(form.price.trim())) e.price = "Use at most 2 decimal places.";
     }
-    if (form.starts && form.ends && new Date(form.ends) <= new Date(form.starts))
-      e.ends = "End date must be after the start date";
+    if (!form.starts) e.starts = "Pick when the campaign opens.";
+    if (!form.ends) e.ends = "Pick when the campaign closes.";
+    else if (new Date(form.ends) <= new Date()) e.ends = "End date must be in the future";
+    else if (form.starts && new Date(form.ends) <= new Date(form.starts)) e.ends = "End date must be after the start date";
     setErrors(e);
     return Object.keys(e).length === 0;
   }
@@ -197,10 +199,10 @@ export default function NewCampaignPage() {
         )}
 
         <div className="grid gap-6 md:grid-cols-2">
-          <Field label="Start date & time (optional)" htmlFor="starts">
-            <input id="starts" type="datetime-local" className="input" value={form.starts} onChange={set("starts")} />
+          <Field label="Start date & time" htmlFor="starts" error={errors.starts} helper="The campaign opens automatically at this time.">
+            <input id="starts" type="datetime-local" className={`input ${errors.starts ? "input-error" : ""}`} value={form.starts} onChange={set("starts")} />
           </Field>
-          <Field label="End date & time (optional)" htmlFor="ends" error={errors.ends}>
+          <Field label="End date & time" htmlFor="ends" error={errors.ends} helper="It closes automatically, and the results become final.">
             <input id="ends" type="datetime-local" className={`input ${errors.ends ? "input-error" : ""}`} value={form.ends} onChange={set("ends")} />
           </Field>
         </div>

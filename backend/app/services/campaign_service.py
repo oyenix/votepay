@@ -1,7 +1,12 @@
+# File: backend/app/services/campaign_service.py
 """Campaign service — complex queries and result aggregation."""
+
+from datetime import datetime, timezone
 
 import asyncpg
 from fastapi import HTTPException, status
+
+from app import activity
 
 from app.schemas.campaign import (
     CampaignResults,
@@ -137,3 +142,54 @@ async def update_vote_counts(
         new_count,
         candidate_id,
     )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Start / end times drive the campaign status
+# ─────────────────────────────────────────────────────────────────────────────
+
+def status_from_times(current: str, starts_at: datetime | None, ends_at: datetime | None) -> str:
+    """Work out a campaign's status from its start and end time.
+
+    A paused campaign stays paused until its end time passes.
+    A draft with no start time stays a draft until one is set.
+    """
+    now = datetime.now(tz=timezone.utc)
+    if ends_at and ends_at <= now:
+        return "ended"
+    if current == "paused":
+        return "paused"
+    if starts_at is None:
+        return current if current != "ended" else "active"
+    return "active" if starts_at <= now else "draft"
+
+
+async def sync_campaign_status(conn: asyncpg.Connection) -> None:
+    """Open campaigns whose start time has passed and close those whose end time has passed.
+
+    Runs at the start of every request (see ``get_db``), so no background job
+    is needed. Both updates touch only the rows that need to change.
+    """
+    opened = await conn.fetch(
+        """
+        UPDATE campaigns SET status = 'active'
+        WHERE status = 'draft'
+          AND starts_at IS NOT NULL AND starts_at <= now()
+          AND (ends_at IS NULL OR ends_at > now())
+        RETURNING id, campaign_type
+        """
+    )
+    closed = await conn.fetch(
+        """
+        UPDATE campaigns SET status = 'ended'
+        WHERE status IN ('draft', 'active', 'paused')
+          AND ends_at IS NOT NULL AND ends_at <= now()
+        RETURNING id, campaign_type
+        """
+    )
+    for row in opened:
+        what = "Award sales" if row["campaign_type"] == "awards" else "Voting"
+        await activity.log(conn, row["id"], "status", f"{what} opened at the start time")
+    for row in closed:
+        what = "Award sales" if row["campaign_type"] == "awards" else "Voting"
+        await activity.log(conn, row["id"], "status", f"{what} closed at the end time. Results are final.")

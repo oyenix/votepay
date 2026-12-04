@@ -1,3 +1,4 @@
+# File: backend/app/dependencies.py
 """FastAPI dependency functions shared across routers."""
 
 from typing import Annotated
@@ -9,6 +10,8 @@ from jose import JWTError, jwt
 
 from app.config import get_settings
 from app.database import get_pool
+from app.services.auctions import settle_auctions
+from app.services.campaign_service import sync_campaign_status
 
 # ── HTTP Bearer extraction ─────────────────────────────────────────────────────
 _bearer = HTTPBearer(auto_error=True)
@@ -21,9 +24,15 @@ async def get_db() -> asyncpg.Connection:
 
     The connection is released back to the pool automatically once the request
     handler (and any background tasks that depend on it) have finished.
+
+    Before handing it over, campaigns are opened or closed according to their
+    start and end time, and bidding awards move on (close, forfeit, refund),
+    so every endpoint sees the up-to-date status.
     """
     pool = get_pool()
     async with pool.acquire() as conn:
+        await sync_campaign_status(conn)
+        await settle_auctions(conn)
         yield conn
 
 

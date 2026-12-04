@@ -12,7 +12,8 @@ paid from VotePay's 10%, never from the organizer's 90%. So:
 
     available to the platform owner
         = all platform fees earned
-        − Bachs processing fees on every payment
+        + forfeited bid deposits (a winner who didn't pay loses it to VotePay)
+        − Bachs processing fees on every payment, including refunded bid deposits
         − platform withdrawals already made (not counting failed ones)
 
 The organizers' money (earned − withdrawn) is never touched.
@@ -116,12 +117,23 @@ async def _totals(conn) -> dict:
         """
         SELECT (SELECT count(*) FROM vote_transactions WHERE status = 'successful')
              + (SELECT count(*) FROM award_purchases WHERE status = 'successful')
+             + (SELECT count(*) FROM award_bids WHERE balance_status = 'paid')
         """
     )
     withdrawn = await conn.fetchval(
         "SELECT COALESCE(sum(amount_kobo), 0) FROM platform_withdrawals WHERE status <> 'failed'"
     )
-    fees = round(int(c["collected"]) * settings.payment_fee_percent / 100)
+    # Bid deposits and late payments that were refunded still cost a payment
+    # fee, and VotePay absorbs it. (Sales and forfeited deposits are already
+    # inside "collected".)
+    refunded = await conn.fetchval(
+        """
+        SELECT COALESCE(sum(deposit_kobo) FILTER (WHERE deposit_status IN ('refunding', 'refunded', 'refund_failed')), 0)
+             + COALESCE(sum(amount_kobo - deposit_kobo) FILTER (WHERE balance_status = 'refunded'), 0)
+        FROM award_bids
+        """
+    )
+    fees = round((int(c["collected"]) + int(refunded)) * settings.payment_fee_percent / 100)
     available = int(c["platform_earned"]) - fees - int(withdrawn)
     return {
         "campaigns": c["campaigns"],

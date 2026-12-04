@@ -8,6 +8,7 @@ import {
   Copy,
   Crown,
   ExternalLink,
+  Gavel,
   ImagePlus,
   Link2,
   LogOut,
@@ -34,7 +35,7 @@ import { API_URL, ApiError, api, getToken } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { fmtNumber, fromLocalInput, naira, nairaWhole, toLocalInput } from "@/lib/format";
 import { useFetch, useTitle } from "@/lib/hooks";
-import type { Award, Campaign, CampaignDetail, CampaignStatus, Candidate, Post, Team } from "@/lib/types";
+import type { Award, BidAdmin, Campaign, CampaignDetail, CampaignStatus, Candidate, Post, Team } from "@/lib/types";
 
 type Tab = "overview" | "candidates" | "awards" | "results" | "team" | "settings";
 const VOTING_TABS: { key: Tab; label: string }[] = [
@@ -72,7 +73,6 @@ function Manage() {
   );
   useTitle(campaign ? `${campaign.title} · Dashboard · VotePay` : null);
 
-  const [confirm, setConfirm] = useState<null | "live" | "end">(null);
   const [statusBusy, setStatusBusy] = useState(false);
 
   const setTab = (t: Tab) => router.replace(`/dashboard/campaigns/${campaignId}?tab=${t}`, { scroll: false });
@@ -120,7 +120,6 @@ function Manage() {
       const updated = await api<Campaign>(`/campaigns/${campaignId}`, { method: "PUT", auth: true, body: { status } });
       setData({ ...campaign!, ...updated });
       toast(message);
-      setConfirm(null);
     } catch (err) {
       toast((err as Error).message, "error");
     } finally {
@@ -161,30 +160,15 @@ function Manage() {
         </div>
 
         <div className="flex shrink-0 flex-wrap gap-2">
-          {campaign.status === "draft" && (
-            <button className="btn btn-primary" onClick={() => setConfirm("live")}>
-              Go live
+          {campaign.status === "active" && (
+            <button className="btn btn-secondary" disabled={statusBusy} onClick={() => changeStatus("paused", isAwards ? "Award sales paused" : "Voting paused")}>
+              {statusBusy && <Spinner className="h-4 w-4" />} {isAwards ? "Pause sales" : "Pause voting"}
             </button>
           )}
-          {campaign.status === "active" && (
-            <>
-              <button className="btn btn-secondary" disabled={statusBusy} onClick={() => changeStatus("paused", "Voting paused")}>
-                {statusBusy && <Spinner className="h-4 w-4" />} Pause voting
-              </button>
-              <button className="btn btn-danger-outline" onClick={() => setConfirm("end")}>
-                End campaign
-              </button>
-            </>
-          )}
           {campaign.status === "paused" && (
-            <>
-              <button className="btn btn-primary" disabled={statusBusy} onClick={() => changeStatus("active", "Voting resumed")}>
-                {statusBusy && <Spinner className="h-4 w-4" />} Resume voting
-              </button>
-              <button className="btn btn-danger-outline" onClick={() => setConfirm("end")}>
-                End campaign
-              </button>
-            </>
+            <button className="btn btn-primary" disabled={statusBusy} onClick={() => changeStatus("active", isAwards ? "Award sales resumed" : "Voting resumed")}>
+              {statusBusy && <Spinner className="h-4 w-4" />} {isAwards ? "Resume sales" : "Resume voting"}
+            </button>
           )}
           {campaign.status === "ended" && (
             <button className="btn btn-secondary" disabled>
@@ -194,10 +178,27 @@ function Manage() {
         </div>
       </div>
 
+      {/* ── Schedule: start and end time open and close the campaign ── */}
+      {campaign.status !== "ended" && (
+        <p className="mt-5 text-sm font-medium text-muted">
+          {campaign.starts_at && campaign.ends_at ? (
+            <>
+              {campaign.status === "draft" ? "Opens" : "Opened"} {new Date(campaign.starts_at).toLocaleString()} · Closes{" "}
+              {new Date(campaign.ends_at).toLocaleString()}.{" "}
+            </>
+          ) : (
+            "Set a start and end time in Settings so the campaign can open and close. "
+          )}
+          <button className="font-semibold text-ink underline underline-offset-2" onClick={() => setTab("settings")}>
+            Change dates
+          </button>
+        </p>
+      )}
+
       {campaign.status === "draft" && (isAwards ? campaign.awards.length === 0 : candidateCount === 0) && (
         <div className="mt-5 flex items-start gap-3 rounded-2xl border border-warn/30 bg-amber-50 p-4 text-sm font-medium text-amber-800">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
-          {isAwards ? "Add at least one award before going live." : "Add at least one position and candidate before going live."}
+          {isAwards ? "Add at least one award before the start time." : "Add at least one position and candidate before the start time."}
         </div>
       )}
 
@@ -227,29 +228,6 @@ function Manage() {
         {tab === "settings" && <SettingsTab campaign={campaign} onSaved={(c) => setData({ ...campaign, ...c })} />}
       </div>
 
-      <ConfirmDialog
-        open={confirm === "live"}
-        title="Go live?"
-        body={isAwards ? "People will be able to buy awards immediately." : "Voters will be able to pay and vote immediately."}
-        confirmLabel="Go live"
-        loading={statusBusy}
-        onClose={() => setConfirm(null)}
-        onConfirm={() => changeStatus("active", "Campaign is live")}
-      />
-      <ConfirmDialog
-        open={confirm === "end"}
-        title="End this campaign?"
-        body={
-          isAwards
-            ? "Award sales will close permanently. Awards nobody bought stay unsold."
-            : "Voting will close permanently and the current results become final."
-        }
-        confirmLabel="End campaign"
-        danger
-        loading={statusBusy}
-        onClose={() => setConfirm(null)}
-        onConfirm={() => changeStatus("ended", "Campaign ended")}
-      />
     </>
   );
 }
@@ -847,17 +825,19 @@ function AddCandidateModal({ post, onClose, onAdded }: { post: Post | null; onCl
 
 /* ── Awards (award-sales campaigns) ──────────────────────────────────────── */
 const MIN_AWARD_PRICE = 50;
+const MIN_BID_PRICE = 1000;
 
 function AwardsTab({ campaign, onChanged }: { campaign: CampaignDetail; onChanged: () => void }) {
   const toast = useToast();
   const awards = [...campaign.awards].sort((a, b) => a.sort_order - b.sort_order);
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState({ title: "", description: "", price: "", sort_order: "0" });
+  const [form, setForm] = useState({ title: "", description: "", price: "", sort_order: "0", bidding: false });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const minPrice = form.bidding ? MIN_BID_PRICE : MIN_AWARD_PRICE;
 
   function open() {
-    setForm({ title: "", description: "", price: "", sort_order: String(awards.length) });
+    setForm({ title: "", description: "", price: "", sort_order: String(awards.length), bidding: false });
     setErrors({});
     setShowForm(true);
   }
@@ -870,8 +850,8 @@ function AwardsTab({ campaign, onChanged }: { campaign: CampaignDetail; onChange
     if (t.length < 2) errs.title = "Title must be at least 2 characters.";
     else if (t.length > 200) errs.title = "Title must be 200 characters or fewer.";
     if (form.description.length > 500) errs.description = "Description must be 500 characters or fewer.";
-    if (!form.price || Number.isNaN(price)) errs.price = "Enter a price.";
-    else if (price < MIN_AWARD_PRICE) errs.price = `Minimum award price is ${naira(MIN_AWARD_PRICE)}`;
+    if (!form.price || Number.isNaN(price)) errs.price = form.bidding ? "Enter the minimum bid." : "Enter a price.";
+    else if (price < minPrice) errs.price = form.bidding ? `The minimum bid must be at least ${naira(minPrice)}` : `Minimum award price is ${naira(minPrice)}`;
     else if (!/^\d+(\.\d{1,2})?$/.test(form.price.trim())) errs.price = "Use at most 2 decimal places.";
     const order = Number(form.sort_order);
     if (!Number.isInteger(order) || order < 0) errs.sort_order = "Use a whole number, 0 or higher.";
@@ -883,7 +863,13 @@ function AwardsTab({ campaign, onChanged }: { campaign: CampaignDetail; onChange
       await api(`/campaigns/${campaign.id}/awards`, {
         method: "POST",
         auth: true,
-        body: { title: t, description: form.description.trim() || null, price_naira: Number(price.toFixed(2)), sort_order: order },
+        body: {
+          title: t,
+          description: form.description.trim() || null,
+          price_naira: Number(price.toFixed(2)),
+          sort_order: order,
+          is_bidding: form.bidding,
+        },
       });
       toast("Award added");
       setShowForm(false);
@@ -928,15 +914,34 @@ function AwardsTab({ campaign, onChanged }: { campaign: CampaignDetail; onChange
               onChange={(e) => setForm({ ...form, description: e.target.value })}
             />
           </Field>
+          <label className="flex cursor-pointer items-start gap-3 rounded-2xl border-2 border-ink bg-white p-4">
+            <input
+              type="checkbox"
+              className="mt-1 h-5 w-5 accent-ink"
+              checked={form.bidding}
+              onChange={(e) => setForm({ ...form, bidding: e.target.checked })}
+            />
+            <span>
+              <span className="flex items-center gap-1.5 font-bold">
+                <Gavel className="h-4 w-4" /> Sell by bidding
+              </span>
+              <span className="block text-sm text-muted">
+                People bid from your minimum, at least ₦1,000 above the highest bid. Each bidder pays 70% of their first bid as a
+                deposit. When the campaign ends, the highest bidder has 48 hours to pay the rest. Everyone else is refunded.
+              </span>
+            </span>
+          </label>
           <div className="grid gap-5 sm:grid-cols-2">
             <Field
-              label="Price (₦)"
+              label={form.bidding ? "Minimum bid (₦)" : "Price (₦)"}
               htmlFor="award-price"
               error={errors.price}
               helper={
-                Number(form.price) >= MIN_AWARD_PRICE
-                  ? `You earn ${naira(Number(form.price) * 0.9)} when it sells`
-                  : `Minimum ${naira(MIN_AWARD_PRICE)}`
+                Number(form.price) >= minPrice
+                  ? form.bidding
+                    ? "You earn 90% of the winning bid"
+                    : `You earn ${naira(Number(form.price) * 0.9)} when it sells`
+                  : `Minimum ${naira(minPrice)}`
               }
             >
               <div className="relative">
@@ -945,10 +950,10 @@ function AwardsTab({ campaign, onChanged }: { campaign: CampaignDetail; onChange
                   id="award-price"
                   type="number"
                   inputMode="decimal"
-                  min={MIN_AWARD_PRICE}
+                  min={minPrice}
                   step="0.01"
                   className={`input num pl-9 ${errors.price ? "input-error" : ""}`}
-                  placeholder="5000.00"
+                  placeholder={form.bidding ? "30000.00" : "5000.00"}
                   value={form.price}
                   onChange={(e) => setForm({ ...form, price: e.target.value })}
                 />
@@ -990,15 +995,13 @@ function AwardsTab({ campaign, onChanged }: { campaign: CampaignDetail; onChange
         />
       ) : (
         <div className="card divide-y-2 divide-dashed divide-ink/10 px-5">
-          {awards.map((a) => (
-            <AwardRow key={a.id} a={a} />
-          ))}
+          {awards.map((a) => (a.is_bidding ? <BiddingAwardRow key={a.id} a={a} onChanged={onChanged} /> : <AwardRow key={a.id} a={a} />))}
         </div>
       )}
 
       <p className="flex items-start gap-2 text-sm text-muted">
         <Lock className="mt-0.5 h-4 w-4 shrink-0" />
-        Awards can&apos;t be edited or removed after they&apos;re added, so double-check titles and prices before saving.
+        Awards can&apos;t be edited or removed after they&apos;re added, so double-check titles, prices and the bidding option before saving.
       </p>
     </div>
   );
@@ -1036,6 +1039,161 @@ function AwardRow({ a }: { a: Award }) {
           {pill.label}
         </span>
       </div>
+    </div>
+  );
+}
+
+const BID_STATE_PILL: Record<string, { label: string; cls: string }> = {
+  open: { label: "BIDDING", cls: "bg-sky" },
+  awaiting_payment: { label: "AWAITING PAYMENT", cls: "bg-white" },
+  awaiting_creator: { label: "YOUR DECISION", cls: "bg-bubble" },
+  sold: { label: "SOLD", cls: "bg-gold" },
+  void: { label: "VOID", cls: "bg-white text-muted" },
+  unsold: { label: "NO BIDS", cls: "bg-white text-muted" },
+};
+
+const DEPOSIT_LABEL: Record<string, string> = {
+  paid: "deposit held",
+  applied: "paid in full",
+  refunding: "refunding",
+  refunded: "refunded",
+  refund_failed: "refund failed: refund in Bachs",
+  forfeited: "deposit forfeited",
+};
+
+function BiddingAwardRow({ a, onChanged }: { a: Award; onChanged: () => void }) {
+  const toast = useToast();
+  const [bids, setBids] = useState<BidAdmin[] | null>(null);
+  const [showBids, setShowBids] = useState(false);
+  const [confirm, setConfirm] = useState<null | "offer_next" | "void">(null);
+  const [busy, setBusy] = useState(false);
+  const state = a.status === "won" ? "sold" : a.bid_state || "open";
+  const pill = BID_STATE_PILL[state] || BID_STATE_PILL.open;
+
+  async function toggleBids() {
+    const next = !showBids;
+    setShowBids(next);
+    if (next) {
+      try {
+        setBids(await api<BidAdmin[]>(`/awards/${a.id}/bids`, { auth: true }));
+      } catch (err) {
+        toast((err as Error).message, "error");
+      }
+    }
+  }
+
+  async function decide() {
+    if (!confirm) return;
+    setBusy(true);
+    try {
+      await api(`/awards/${a.id}/bidding/decision`, { method: "POST", auth: true, body: { action: confirm } });
+      toast(confirm === "void" ? "Award voided. Held deposits are being refunded." : `Offered to ${a.runner_up_name}. They have 48 hours to pay.`);
+      setConfirm(null);
+      onChanged();
+    } catch (err) {
+      toast((err as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="py-4">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-gold">
+            <Gavel className="h-5 w-5" />
+          </span>
+          <div className="min-w-0">
+            <p className="truncate font-bold">{a.title}</p>
+            <p className="truncate text-sm text-muted">
+              {state === "sold" && a.winner_name ? (
+                <>
+                  Won by <span className="font-semibold text-ink">{a.winner_name}</span>
+                </>
+              ) : a.highest_bid_naira != null ? (
+                `${a.bid_count} ${a.bid_count === 1 ? "bid" : "bids"} · highest ${naira(a.highest_bid_naira)}${a.leader_name ? ` (${a.leader_name})` : ""}`
+              ) : (
+                `Minimum bid ${naira(a.price_naira)} · no bids yet`
+              )}
+            </p>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-3 pl-14 sm:pl-0">
+          <span className="num font-extrabold">{naira(a.highest_bid_naira ?? a.price_naira)}</span>
+          <span className={`rounded-full border-2 border-ink px-2.5 py-0.5 font-display text-[11px] font-extrabold tracking-wider ${pill.cls}`}>
+            {pill.label}
+          </span>
+        </div>
+      </div>
+
+      {state === "awaiting_payment" && a.pay_by && (
+        <p className="mt-3 rounded-xl bg-paper px-3 py-2 text-sm font-medium">
+          Bidding closed. The winner has until {new Date(a.pay_by).toLocaleString()} to pay the rest.
+        </p>
+      )}
+      {state === "awaiting_creator" && (
+        <div className="mt-3 rounded-2xl border-2 border-ink bg-bubble/30 p-4 text-sm">
+          <p className="font-semibold">
+            The winner didn&apos;t pay in time and lost their deposit.
+            {a.runner_up_name ? ` Runner-up: ${a.runner_up_name} at ${naira(a.runner_up_naira)}.` : ""}
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {a.runner_up_name && (
+              <button className="btn btn-primary btn-sm" onClick={() => setConfirm("offer_next")}>
+                Offer to {a.runner_up_name}
+              </button>
+            )}
+            <button className="btn btn-danger-outline btn-sm" onClick={() => setConfirm("void")}>
+              Void award
+            </button>
+          </div>
+        </div>
+      )}
+
+      {(a.bid_count ?? 0) > 0 && (
+        <button className="mt-2 text-sm font-semibold underline underline-offset-2" onClick={toggleBids}>
+          {showBids ? "Hide bids" : "See all bids"}
+        </button>
+      )}
+      {showBids && (
+        <ul className="mt-2 divide-y divide-line rounded-xl border border-line bg-white px-3 text-sm">
+          {bids === null ? (
+            <li className="py-3 text-muted">Loading…</li>
+          ) : (
+            bids.map((b) => (
+              <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                <span className="min-w-0">
+                  <span className="font-semibold">{b.bidder_name}</span>{" "}
+                  <span className="text-muted">
+                    · {b.bidder_email}
+                    {b.bidder_phone ? ` · ${b.bidder_phone}` : ""}
+                  </span>
+                </span>
+                <span className="flex items-center gap-2">
+                  <span className="num font-bold">{naira(b.amount_naira)}</span>
+                  <span className="text-xs text-muted">{DEPOSIT_LABEL[b.deposit_status] || b.deposit_status}</span>
+                </span>
+              </li>
+            ))
+          )}
+        </ul>
+      )}
+
+      <ConfirmDialog
+        open={!!confirm}
+        title={confirm === "void" ? `Void “${a.title}”?` : `Offer to ${a.runner_up_name}?`}
+        body={
+          confirm === "void"
+            ? "Nobody gets the award. Any deposit still held is refunded."
+            : `${a.runner_up_name} gets 48 hours to pay the rest of their ${naira(a.runner_up_naira)} bid. If they don't, they lose their deposit too.`
+        }
+        confirmLabel={confirm === "void" ? "Void award" : "Offer award"}
+        danger={confirm === "void"}
+        loading={busy}
+        onClose={() => setConfirm(null)}
+        onConfirm={decide}
+      />
     </div>
   );
 }
@@ -1135,7 +1293,7 @@ function TeamTab({ campaign, myEmail }: { campaign: CampaignDetail; myEmail: str
               <UserPlus className="h-6 w-6" /> Invite an admin
             </h2>
             <p className="mt-1 text-sm text-muted">
-              Admins can add positions and candidates, edit details, and go live or pause voting. Only you can see earnings,
+              Admins can add positions and candidates, edit details, and pause or resume voting. Only you can see earnings,
               withdraw, and manage the team.
             </p>
           </div>
@@ -1339,10 +1497,10 @@ function SettingsTab({ campaign, onSaved }: { campaign: CampaignDetail; onSaved:
         <ImagePicker value={form.cover} onChange={(url) => setForm({ ...form, cover: url })} />
       </Field>
       <div className="grid gap-6 md:grid-cols-2">
-        <Field label="Start date & time" htmlFor="s-starts">
+        <Field label="Start date & time" htmlFor="s-starts" helper="The campaign opens automatically at this time.">
           <input id="s-starts" type="datetime-local" className="input" value={form.starts} onChange={set("starts")} />
         </Field>
-        <Field label="End date & time" htmlFor="s-ends" error={errors.ends}>
+        <Field label="End date & time" htmlFor="s-ends" error={errors.ends} helper="It closes automatically at this time. Move it later to extend.">
           <input id="s-ends" type="datetime-local" className={`input ${errors.ends ? "input-error" : ""}`} value={form.ends} onChange={set("ends")} />
         </Field>
       </div>

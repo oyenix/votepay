@@ -78,8 +78,8 @@ class CampaignCreate(BaseModel):
     campaign_type: Literal["voting", "awards"] = "voting"
     vote_price_naira: Decimal | None = Field(None, gt=0, decimal_places=2, examples=["100.00"])
     cover_image_url: str | None = Field(None, max_length=2048)
-    starts_at: datetime | None = None
-    ends_at: datetime | None = None
+    starts_at: datetime
+    ends_at: datetime
 
     @model_validator(mode="after")
     def check(self) -> "CampaignCreate":
@@ -88,8 +88,10 @@ class CampaignCreate(BaseModel):
                 raise ValueError("vote_price_naira is required for a voting campaign")
             if self.vote_price_naira < MIN_VOTE_PRICE:
                 raise ValueError(f"Minimum vote price is ₦{MIN_VOTE_PRICE:,.2f}")
-        if self.starts_at and self.ends_at and self.ends_at <= self.starts_at:
+        if self.ends_at <= self.starts_at:
             raise ValueError("ends_at must be after starts_at")
+        if self.ends_at <= datetime.now(tz=self.ends_at.tzinfo):
+            raise ValueError("ends_at must be in the future")
         return self
 
 
@@ -98,7 +100,8 @@ class CampaignUpdate(BaseModel):
 
     title: str | None = Field(None, min_length=3, max_length=200)
     description: str | None = None
-    status: str | None = Field(None, pattern="^(draft|active|paused|ended)$")
+    # Start and end times open and close the campaign; only pause / resume is manual.
+    status: str | None = Field(None, pattern="^(active|paused)$")
     cover_image_url: str | None = Field(None, max_length=2048)  # "" removes the cover
     starts_at: datetime | None = None
     ends_at: datetime | None = None

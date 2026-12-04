@@ -23,7 +23,7 @@ from app.schemas.campaign import (
     PostWithCandidates,
 )
 from app.routers.awards import list_awards_for
-from app.services.campaign_service import get_campaign_with_results
+from app.services.campaign_service import get_campaign_with_results, status_from_times
 from app import activity
 from app.permissions import get_role, require_role
 
@@ -233,6 +233,24 @@ async def update_campaign(
             detail="No fields to update",
         )
 
+    # Voting opens and closes by the start and end time; only pause / resume is manual.
+    wanted = updates.get("status")
+    if wanted == "paused" and before["status"] != "active":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only a live campaign can be paused")
+    if wanted == "active" and before["status"] != "paused":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The campaign opens and closes automatically at its start and end time",
+        )
+
+    starts_at = updates.get("starts_at", before["starts_at"])
+    ends_at = updates.get("ends_at", before["ends_at"])
+    if starts_at and ends_at and ends_at <= starts_at:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="End time must be after the start time")
+    if "starts_at" in updates or "ends_at" in updates or wanted == "active":
+        current = "active" if wanted == "active" else before["status"]
+        updates["status"] = status_from_times(current, starts_at, ends_at)
+
     set_parts = []
     values: list = []
     for i, (col, val) in enumerate(updates.items(), start=1):
@@ -252,10 +270,10 @@ async def update_campaign(
     if new_status and new_status != before["status"]:
         selling = "award sales" if before.get("campaign_type") == "awards" else "voting"
         message = {
-            "active": f"{who} resumed {selling}" if before["status"] == "paused" else f"{who} put the campaign live",
+            "active": f"{who} resumed {selling}" if before["status"] == "paused" else f"{selling.capitalize()} opened",
             "paused": f"{who} paused {selling}",
-            "ended": f"{who} ended the campaign. Results are final.",
-            "draft": f"{who} moved the campaign back to draft",
+            "ended": f"{selling.capitalize()} closed at the end time. Results are final.",
+            "draft": f"{selling.capitalize()} will open at the new start time",
         }[new_status]
         await activity.log(conn, campaign_id, "status", message)
     if set(updates) - {"status"}:

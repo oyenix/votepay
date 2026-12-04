@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.database import close_pool, create_pool
-from app.routers import auth, awards, campaigns, notifications, platform, team, uploads, votes, webhooks, withdrawals
+from app.routers import auth, awards, bids, campaigns, notifications, platform, team, uploads, votes, webhooks, withdrawals
 
 
 @asynccontextmanager
@@ -56,6 +56,7 @@ app.include_router(team.router,     prefix="",          tags=["Team"])  # before
 app.include_router(campaigns.router, prefix="",          tags=["Campaigns"])
 app.include_router(votes.router,     prefix="/votes",    tags=["Votes"])
 app.include_router(awards.router,    prefix="",          tags=["Awards"])
+app.include_router(bids.router,      prefix="",          tags=["Bidding"])
 app.include_router(withdrawals.router, prefix="",       tags=["Withdrawals"])
 app.include_router(platform.router,  prefix="",          tags=["Platform"])
 app.include_router(uploads.router,  prefix="/uploads",  tags=["Uploads"])

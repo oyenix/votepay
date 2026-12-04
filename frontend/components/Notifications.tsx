@@ -337,7 +337,7 @@ function InvitePopup({ invites, onClose }: { invites: Invite[]; onClose: () => v
           <li>
             ✅ Add {invite.campaign_type === "awards" ? "awards" : "positions and candidates"} and edit details
           </li>
-          <li>✅ Go live, pause and end the campaign</li>
+          <li>✅ Change the dates, and pause or resume the campaign</li>
           <li>✅ Get notified about every {invite.campaign_type === "awards" ? "sale" : "vote"}</li>
           <li>🔒 Earnings and withdrawals stay with the creator</li>
         </ul>

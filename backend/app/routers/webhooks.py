@@ -3,7 +3,7 @@
 
 Bachs sends every event to one URL: ``POST {BASE_URL}/webhooks/bachs``.
 Events handled:
-- ``collection.succeeded`` → credit votes / give an award
+- ``collection.succeeded`` → credit votes / give an award / bid deposits and balances
 - ``payout.paid`` / ``payout.failed`` → finish an organizer withdrawal
 Everything else is acknowledged and ignored.
 """
@@ -19,6 +19,7 @@ from app.config import get_settings
 from app.dependencies import DbConn
 from app.routers.platform import platform_withdrawal_id_from_reference
 from app.routers.withdrawals import withdrawal_id_from_reference
+from app.services.auctions import BALANCE_PREFIX, DEPOSIT_PREFIX, confirm_bid_payment
 from app.services.bachs import (
     BachsError,
     clean_ref,
@@ -90,7 +91,9 @@ async def bachs_webhook(
         logger.warning("collection.succeeded without reference/charge_id; ignoring")
         return {"status": "unknown_ref"}
 
-    # Award purchases use their own table and rules.
+    # Award purchases and bids use their own tables and rules.
+    if tx_ref.startswith((DEPOSIT_PREFIX, BALANCE_PREFIX)):
+        return await confirm_bid_payment(conn, tx_ref, charge_id)
     if tx_ref.startswith("VPAW-"):
         return await confirm_award_payment(conn, tx_ref, charge_id)
     return await confirm_vote_payment(conn, tx_ref, charge_id)
