@@ -4,13 +4,13 @@
 import { AlertTriangle, Clock, CreditCard, Lock, Trophy } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { naira } from "@/lib/format";
 import type { Award, AwardBuyResponse } from "@/lib/types";
+import { MemberLine, MemberPrompt } from "./MemberPrompt";
 import { Field, Modal, Spinner } from "./ui";
 
 const PHONE_RE = /^\+?[0-9]{10,15}$/;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const BUYER_KEY = "votepay_voter";
 
 interface Props {
   award: Award | null;
@@ -19,10 +19,8 @@ interface Props {
 }
 
 export function BuyAwardModal({ award, campaignTitle, onClose }: Props) {
+  const { user, loading: authLoading } = useAuth();
   const [winner, setWinner] = useState("");
-  const [winnerTouched, setWinnerTouched] = useState(false);
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [apiError, setApiError] = useState("");
@@ -33,17 +31,9 @@ export function BuyAwardModal({ award, campaignTitle, onClose }: Props) {
     setErrors({});
     setApiError("");
     setLoading(false);
-    setWinnerTouched(false);
-    try {
-      const saved = JSON.parse(localStorage.getItem(BUYER_KEY) || "{}");
-      setName(saved.name || "");
-      setEmail(saved.email || "");
-      setPhone(saved.phone || "");
-      setWinner(saved.name || "");
-    } catch {
-      setWinner("");
-    }
-  }, [award]);
+    setWinner(user?.full_name || "");
+    setPhone(user?.phone || "");
+  }, [award, user]);
 
   if (!award) return null;
   const price = Number(award.price_naira);
@@ -51,8 +41,6 @@ export function BuyAwardModal({ award, campaignTitle, onClose }: Props) {
   function validate() {
     const e: Record<string, string> = {};
     if (winner.trim().length < 2) e.winner = "Enter the winner's name (at least 2 characters).";
-    if (name.trim().length < 2) e.name = "Enter your full name (at least 2 characters).";
-    if (!EMAIL_RE.test(email.trim())) e.email = "Enter a valid email address.";
     if (phone.trim() && !PHONE_RE.test(phone.trim())) e.phone = "Enter a valid phone number, e.g. +2348012345678.";
     setErrors(e);
     return Object.keys(e).length === 0;
@@ -63,19 +51,11 @@ export function BuyAwardModal({ award, campaignTitle, onClose }: Props) {
     if (!award || !validate()) return;
     setLoading(true);
     setApiError("");
-    const buyer = { name: name.trim(), email: email.trim(), phone: phone.trim() };
-    try {
-      localStorage.setItem(BUYER_KEY, JSON.stringify(buyer));
-    } catch {}
     try {
       const res = await api<AwardBuyResponse>(`/awards/${award.id}/buy`, {
         method: "POST",
-        body: {
-          buyer_name: buyer.name,
-          buyer_email: buyer.email,
-          buyer_phone: buyer.phone || null,
-          winner_name: winner.trim(),
-        },
+        auth: true,
+        body: { buyer_phone: phone.trim() || null, winner_name: winner.trim() },
       });
       try {
         sessionStorage.setItem(
@@ -107,7 +87,13 @@ export function BuyAwardModal({ award, campaignTitle, onClose }: Props) {
         <span className="num text-3xl font-extrabold">{naira(price)}</span>
       </div>
 
+      {authLoading ? (
+        <Spinner className="mx-auto mt-6 h-6 w-6" />
+      ) : !user ? (
+        <MemberPrompt action="buy awards" />
+      ) : (
       <form onSubmit={submit} noValidate className="mt-6 space-y-5">
+        <MemberLine name={user.full_name} email={user.email} />
         <Field
           label="Winner's name"
           htmlFor="award-winner"
@@ -119,37 +105,10 @@ export function BuyAwardModal({ award, campaignTitle, onClose }: Props) {
             className={`input ${errors.winner ? "input-error" : ""}`}
             placeholder="e.g. Tunde Bakare"
             value={winner}
-            onChange={(e) => {
-              setWinner(e.target.value);
-              setWinnerTouched(true);
-            }}
+            onChange={(e) => setWinner(e.target.value)}
           />
         </Field>
 
-        <Field label="Your full name" htmlFor="award-name" error={errors.name}>
-          <input
-            id="award-name"
-            autoComplete="name"
-            className={`input ${errors.name ? "input-error" : ""}`}
-            placeholder="e.g. Amaka Okafor"
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              if (!winnerTouched) setWinner(e.target.value);
-            }}
-          />
-        </Field>
-        <Field label="Email address" htmlFor="award-email" error={errors.email} helper="Your receipt will be sent here.">
-          <input
-            id="award-email"
-            type="email"
-            autoComplete="email"
-            className={`input ${errors.email ? "input-error" : ""}`}
-            placeholder="you@example.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-        </Field>
         <Field label="Phone number (optional)" htmlFor="award-phone" error={errors.phone}>
           <input
             id="award-phone"
@@ -190,6 +149,7 @@ export function BuyAwardModal({ award, campaignTitle, onClose }: Props) {
           Secured by Bachs. The award is yours as soon as your payment is confirmed.
         </p>
       </form>
+      )}
     </Modal>
   );
 }

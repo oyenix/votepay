@@ -5,7 +5,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 MIN_AWARD_PRICE = Decimal("50.00")
 MIN_BID_PRICE = Decimal("1000.00")  # minimum bid on a bidding award
@@ -53,15 +53,16 @@ class AwardOut(BaseModel):
     pay_by: datetime | None = None    # deadline for the bidder who must pay now
     runner_up_name: str | None = None
     runner_up_naira: Decimal | None = None
+    my_bid_id: str | None = None      # the logged-in member's bid on this award, if any
 
 
 class AwardBuyRequest(BaseModel):
-    buyer_name: str = Field(..., min_length=2, max_length=160)
-    buyer_email: EmailStr
-    buyer_phone: str | None = Field(None, pattern=r"^\+?[0-9]{10,15}$")
+    """Buyer must be logged in; their name and email come from their account."""
+
+    buyer_phone: str | None = Field(None, pattern=r"^\+?[0-9]{10,15}$")  # defaults to the account phone
     winner_name: str = Field(..., min_length=2, max_length=160)
 
-    @field_validator("buyer_name", "winner_name")
+    @field_validator("winner_name")
     @classmethod
     def strip(cls, v: str) -> str:
         return v.strip()
@@ -89,13 +90,13 @@ class AwardPurchaseStatus(BaseModel):
 # ── Bidding ───────────────────────────────────────────────────────────────────
 
 class BidCreate(BaseModel):
-    bidder_name: str = Field(..., min_length=2, max_length=160)
-    bidder_email: EmailStr
-    bidder_phone: str | None = Field(None, pattern=r"^\+?[0-9]{10,15}$")
+    """Bidder must be logged in; their name and email come from their account."""
+
+    bidder_phone: str | None = Field(None, pattern=r"^\+?[0-9]{10,15}$")  # defaults to the account phone
     winner_name: str = Field(..., min_length=2, max_length=160)
     amount_naira: Decimal = Field(..., gt=0, decimal_places=2)
 
-    @field_validator("bidder_name", "winner_name")
+    @field_validator("winner_name")
     @classmethod
     def strip(cls, v: str) -> str:
         return v.strip()
@@ -103,17 +104,12 @@ class BidCreate(BaseModel):
 
 class BidCreateResponse(BaseModel):
     bid_id: str
-    key: str                  # private key: keep it to raise or pay later
     payment_link: str
     deposit_naira: Decimal
     amount_naira: Decimal
 
 
-class BidKey(BaseModel):
-    key: str = Field(..., min_length=10, max_length=100)
-
-
-class BidRaise(BidKey):
+class BidRaise(BaseModel):
     amount_naira: Decimal = Field(..., gt=0, decimal_places=2)
 
 
@@ -127,7 +123,7 @@ class BidDecision(BaseModel):
 
 
 class BidOut(BaseModel):
-    """A bid as its owner (the person with the key) sees it."""
+    """A bid as its owner (the logged-in bidder) sees it."""
 
     id: str
     award_id: str
@@ -149,6 +145,7 @@ class BidOut(BaseModel):
     pay_by: datetime | None
     bidding_ends_at: datetime | None
     note: str | None
+    created_at: datetime
 
 
 class BidAdminOut(BaseModel):
@@ -163,4 +160,18 @@ class BidAdminOut(BaseModel):
     deposit_naira: Decimal
     deposit_status: str
     balance_status: str
+    created_at: datetime
+
+
+class MyAwardPurchase(BaseModel):
+    """An award the logged-in member bought (or tried to buy) at a fixed price."""
+
+    tx_ref: str
+    award_title: str
+    campaign_id: str
+    campaign_title: str
+    winner_name: str
+    amount_naira: Decimal
+    status: str               # pending | successful | failed | refunded
+    note: str | None
     created_at: datetime

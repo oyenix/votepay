@@ -26,7 +26,6 @@ every request (see ``get_db``), the same way campaigns open and close by time,
 so no background job is needed.
 """
 
-import hashlib
 import logging
 from datetime import datetime, timedelta, timezone
 
@@ -45,10 +44,6 @@ PAY_HOURS = 48
 DECIDE_DAYS = 7
 DEPOSIT_PREFIX = "VPBD-"
 BALANCE_PREFIX = "VPBB-"
-
-
-def hash_key(key: str) -> str:
-    return hashlib.sha256(key.encode()).hexdigest()
 
 
 def deposit_for(amount_kobo: int) -> int:

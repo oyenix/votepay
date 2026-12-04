@@ -202,7 +202,11 @@ async def get_campaign(
             available_to_withdraw_naira=to_naira(max(available, 0)),
         )
 
-    awards = await list_awards_for(conn, campaign_id) if campaign["campaign_type"] == "awards" else []
+    awards = (
+        await list_awards_for(conn, campaign_id, current_user["id"] if current_user else None)
+        if campaign["campaign_type"] == "awards"
+        else []
+    )
 
     return CampaignDetail(**campaign, posts=posts, awards=awards, earnings=earnings, my_role=my_role)
 

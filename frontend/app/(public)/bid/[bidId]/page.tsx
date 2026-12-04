@@ -1,14 +1,14 @@
 // File: frontend/app/(public)/bid/[bidId]/page.tsx
 "use client";
 
-import { AlertTriangle, CheckCircle2, Copy, CreditCard, Crown, Gavel, Hourglass, KeyRound, RotateCcw, TrendingUp } from "lucide-react";
+import { AlertTriangle, CheckCircle2, CreditCard, Crown, Gavel, Hourglass, ListChecks, RotateCcw, TrendingUp } from "lucide-react";
 import Link from "next/link";
-import { useParams, useSearchParams } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useToast } from "@/components/Toast";
 import { Field, Spinner } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
-import { bidKey, privateBidLink, saveBid } from "@/lib/bids";
+import { useAuth } from "@/lib/auth";
 import { countdown, fmtDate, naira } from "@/lib/format";
 import { useNow, useTitle } from "@/lib/hooks";
 import type { Bid, BidPayResponse } from "@/lib/types";
@@ -47,53 +47,49 @@ function BidView() {
   const { bidId } = useParams<{ bidId: string }>();
   const params = useSearchParams();
   const txRef = params.get("tx_ref");
-  const toast = useToast();
+  const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
   const now = useNow(1000);
-  const [key, setKey] = useState<string | null | undefined>(undefined);
   const [bid, setBid] = useState<Bid | null>(null);
   const [error, setError] = useState("");
 
-  // The key comes from the private link (#k=…) or from this browser.
+  // Bids belong to a member account: send visitors to log in first.
   useEffect(() => {
-    const fromHash = new URLSearchParams(window.location.hash.slice(1)).get("k");
-    setKey(fromHash || bidKey(bidId));
-  }, [bidId]);
+    if (!authLoading && !user) {
+      router.replace(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+    }
+  }, [authLoading, user, router]);
 
   const load = useCallback(async () => {
-    if (!key) return;
+    if (!user) return;
     try {
-      const q = new URLSearchParams({ key, ...(txRef ? { tx_ref: txRef } : {}) });
-      const b = await api<Bid>(`/bids/${bidId}?${q}`);
-      setBid(b);
+      const q = txRef ? `?${new URLSearchParams({ tx_ref: txRef })}` : "";
+      setBid(await api<Bid>(`/bids/${bidId}${q}`, { auth: true }));
       setError("");
-      saveBid(bidId, key, b.award_id, b.campaign_id); // remember it on this device
     } catch (err) {
       setError(err instanceof ApiError && err.status === 404 ? "notfound" : (err as Error).message);
     }
-  }, [bidId, key, txRef]);
+  }, [bidId, txRef, user]);
 
   const confirming = bid?.deposit_status === "pending" || bid?.balance_status === "pending";
-  const live = bid?.award_state === "open" || bid?.award_state === "awaiting_payment" || bid?.award_state === "awaiting_creator";
   useEffect(() => {
     load();
-    if (!key) return;
+    if (!user) return;
     const t = setInterval(load, confirming ? FAST_MS : SLOW_MS);
     return () => clearInterval(t);
-  }, [load, key, confirming, live]);
+  }, [load, user, confirming]);
 
-  if (key === undefined) return <Shell><Loading /></Shell>;
+  if (authLoading || !user) return <Shell><Loading /></Shell>;
 
-  if (!key || error === "notfound") {
+  if (error === "notfound") {
     return (
       <Shell>
         <div className="card p-8 text-center">
-          <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border-2 border-ink bg-gold shadow-pop">
-            <KeyRound className="h-8 w-8" />
-          </span>
-          <h1 className="h2 mt-5">Open your private bid link</h1>
-          <p className="mt-3 text-muted">
-            We can&apos;t find this bid on this device. Open the private link you saved after bidding, or use the phone or browser you bid from.
-          </p>
+          <h1 className="h2">Bid not found</h1>
+          <p className="mt-3 text-muted">This bid doesn&apos;t belong to the account you&apos;re logged in with.</p>
+          <Link href="/dashboard/bids" className="btn btn-primary mt-5">
+            See my bids
+          </Link>
         </div>
       </Shell>
     );
@@ -145,20 +141,9 @@ function BidView() {
 
       <StatusCard bid={bid} ends={ends} payLeft={payLeft} onChanged={load} />
 
-      <div className="card p-5">
-        <p className="flex items-center gap-2 font-bold">
-          <KeyRound className="h-4 w-4" /> Your private bid link
-        </p>
-        <p className="mt-1 text-sm text-muted">
-          Save it. You need it to raise your bid or pay if you win, from any device. Don&apos;t share it.
-        </p>
-        <button
-          className="btn btn-secondary btn-sm mt-3"
-          onClick={() => navigator.clipboard?.writeText(privateBidLink(bid.id, key)).then(() => toast("Private link copied"))}
-        >
-          <Copy className="h-4 w-4" /> Copy private link
-        </button>
-      </div>
+      <Link href="/dashboard/bids" className="btn btn-secondary w-full">
+        <ListChecks className="h-4 w-4" /> All my bids and awards
+      </Link>
     </Shell>
   );
 }
@@ -213,8 +198,7 @@ function RaiseCard({ bid, ends, onChanged }: { bid: Bid; ends: string | null; on
     setBusy(true);
     setErr("");
     try {
-      const key = new URLSearchParams(window.location.hash.slice(1)).get("k") || bidKey(bid.id) || "";
-      await api<Bid>(`/bids/${bid.id}/raise`, { method: "POST", body: { key, amount_naira: Number(v.toFixed(2)) } });
+      await api<Bid>(`/bids/${bid.id}/raise`, { method: "POST", auth: true, body: { amount_naira: Number(v.toFixed(2)) } });
       toast(`Your bid is now ${naira(v)}`);
       onChanged();
     } catch (e2) {
@@ -253,8 +237,7 @@ function PayCard({ bid, payLeft }: { bid: Bid; payLeft: string | null }) {
     setBusy(true);
     setErr("");
     try {
-      const key = new URLSearchParams(window.location.hash.slice(1)).get("k") || bidKey(bid.id) || "";
-      const res = await api<BidPayResponse>(`/bids/${bid.id}/pay`, { method: "POST", body: { key } });
+      const res = await api<BidPayResponse>(`/bids/${bid.id}/pay`, { method: "POST", auth: true });
       window.location.href = res.payment_link;
     } catch (e) {
       setErr((e as Error).message);

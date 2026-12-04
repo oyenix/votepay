@@ -90,14 +90,14 @@ export interface Award {
   pay_by?: string | null;
   runner_up_name?: string | null;
   runner_up_naira?: Money | null;
+  /** The logged-in member's own bid on this award, if any */
+  my_bid_id?: string | null;
 }
 
 export type BidState = "open" | "awaiting_payment" | "awaiting_creator" | "sold" | "void" | "unsold";
 
 export interface BidCreateResponse {
   bid_id: string;
-  /** Private key: needed to see, raise or pay for this bid */
-  key: string;
   payment_link: string;
   deposit_naira: Money;
   amount_naira: Money;
@@ -124,6 +124,20 @@ export interface Bid {
   pay_by: string | null;
   bidding_ends_at: string | null;
   note: string | null;
+  created_at: string;
+}
+
+/** An award the logged-in member bought at a fixed price */
+export interface MyAwardPurchase {
+  tx_ref: string;
+  award_title: string;
+  campaign_id: string;
+  campaign_title: string;
+  winner_name: string;
+  amount_naira: Money;
+  status: TxStatus;
+  note: string | null;
+  created_at: string;
 }
 
 export interface BidPayResponse {

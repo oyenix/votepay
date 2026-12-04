@@ -4,14 +4,13 @@
 import { AlertTriangle, CreditCard, Gavel, Lock } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { saveBid } from "@/lib/bids";
+import { useAuth } from "@/lib/auth";
 import { naira } from "@/lib/format";
 import type { Award, BidCreateResponse } from "@/lib/types";
+import { MemberLine, MemberPrompt } from "./MemberPrompt";
 import { Field, Modal, Spinner } from "./ui";
 
 const PHONE_RE = /^\+?[0-9]{10,15}$/;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const BUYER_KEY = "votepay_voter";
 const DEPOSIT = 0.7;
 const STEP = 1000;
 
@@ -27,11 +26,9 @@ export function minBid(a: Award): number {
 }
 
 export function BidModal({ award, campaignTitle, onClose }: Props) {
+  const { user, loading: authLoading } = useAuth();
   const [amount, setAmount] = useState("");
   const [winner, setWinner] = useState("");
-  const [winnerTouched, setWinnerTouched] = useState(false);
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [apiError, setApiError] = useState("");
@@ -43,17 +40,9 @@ export function BidModal({ award, campaignTitle, onClose }: Props) {
     setErrors({});
     setApiError("");
     setLoading(false);
-    setWinnerTouched(false);
-    try {
-      const saved = JSON.parse(localStorage.getItem(BUYER_KEY) || "{}");
-      setName(saved.name || "");
-      setEmail(saved.email || "");
-      setPhone(saved.phone || "");
-      setWinner(saved.name || "");
-    } catch {
-      setWinner("");
-    }
-  }, [award]);
+    setWinner(user?.full_name || "");
+    setPhone(user?.phone || "");
+  }, [award, user]);
 
   if (!award) return null;
   const min = minBid(award);
@@ -66,8 +55,6 @@ export function BidModal({ award, campaignTitle, onClose }: Props) {
     else if (value < min) e.amount = `Your bid must be at least ${naira(min)}.`;
     else if (!/^\d+(\.\d{1,2})?$/.test(amount.trim())) e.amount = "Use at most 2 decimal places.";
     if (winner.trim().length < 2) e.winner = "Enter the winner's name (at least 2 characters).";
-    if (name.trim().length < 2) e.name = "Enter your full name (at least 2 characters).";
-    if (!EMAIL_RE.test(email.trim())) e.email = "Enter a valid email address.";
     if (phone.trim() && !PHONE_RE.test(phone.trim())) e.phone = "Enter a valid phone number, e.g. +2348012345678.";
     setErrors(e);
     return Object.keys(e).length === 0;
@@ -78,22 +65,12 @@ export function BidModal({ award, campaignTitle, onClose }: Props) {
     if (!award || !validate()) return;
     setLoading(true);
     setApiError("");
-    const buyer = { name: name.trim(), email: email.trim(), phone: phone.trim() };
-    try {
-      localStorage.setItem(BUYER_KEY, JSON.stringify(buyer));
-    } catch {}
     try {
       const res = await api<BidCreateResponse>(`/awards/${award.id}/bids`, {
         method: "POST",
-        body: {
-          bidder_name: buyer.name,
-          bidder_email: buyer.email,
-          bidder_phone: buyer.phone || null,
-          winner_name: winner.trim(),
-          amount_naira: Number(value.toFixed(2)),
-        },
+        auth: true,
+        body: { bidder_phone: phone.trim() || null, winner_name: winner.trim(), amount_naira: Number(value.toFixed(2)) },
       });
-      saveBid(res.bid_id, res.key, award.id, award.campaign_id);
       window.location.href = res.payment_link;
     } catch (err) {
       setApiError((err as Error).message);
@@ -113,7 +90,13 @@ export function BidModal({ award, campaignTitle, onClose }: Props) {
         </div>
       </div>
 
+      {authLoading ? (
+        <Spinner className="mx-auto mt-6 h-6 w-6" />
+      ) : !user ? (
+        <MemberPrompt action="bid on awards" />
+      ) : (
       <form onSubmit={submit} noValidate className="mt-6 space-y-5">
+        <MemberLine name={user.full_name} email={user.email} />
         <Field
           label="Your bid (₦)"
           htmlFor="bid-amount"
@@ -150,36 +133,10 @@ export function BidModal({ award, campaignTitle, onClose }: Props) {
             className={`input ${errors.winner ? "input-error" : ""}`}
             placeholder="e.g. Tunde Bakare"
             value={winner}
-            onChange={(e) => {
-              setWinner(e.target.value);
-              setWinnerTouched(true);
-            }}
+            onChange={(e) => setWinner(e.target.value)}
           />
         </Field>
-        <Field label="Your full name" htmlFor="bid-name" error={errors.name}>
-          <input
-            id="bid-name"
-            autoComplete="name"
-            className={`input ${errors.name ? "input-error" : ""}`}
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              if (!winnerTouched) setWinner(e.target.value);
-            }}
-          />
-        </Field>
-        <Field label="Email address" htmlFor="bid-email" error={errors.email}>
-          <input
-            id="bid-email"
-            type="email"
-            autoComplete="email"
-            className={`input ${errors.email ? "input-error" : ""}`}
-            placeholder="you@example.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-        </Field>
-        <Field label="Phone number (optional)" htmlFor="bid-phone" error={errors.phone}>
+        <Field label="Phone number (optional)" htmlFor="bid-phone" error={errors.phone} helper="So the organizer can reach you if you win.">
           <input
             id="bid-phone"
             type="tel"
@@ -220,6 +177,7 @@ export function BidModal({ award, campaignTitle, onClose }: Props) {
           Secured by Bachs. Your bid counts as soon as the deposit is confirmed.
         </p>
       </form>
+      )}
     </Modal>
   );
 }

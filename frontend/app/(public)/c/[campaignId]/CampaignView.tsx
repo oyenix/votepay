@@ -11,7 +11,6 @@ import { BidModal } from "@/components/BidModal";
 import { BuyAwardModal } from "@/components/BuyAwardModal";
 import { VoteModal } from "@/components/VoteModal";
 import { ApiError, getPublicCampaign } from "@/lib/api";
-import { myBidOn } from "@/lib/bids";
 import { countdown, firstName, fmtDate, naira } from "@/lib/format";
 import { useFetch, useNow, useTitle } from "@/lib/hooks";
 import type { Award, Candidate, CampaignDetail, Post } from "@/lib/types";
@@ -475,8 +474,7 @@ function AwardsGrid({
 
 /* ── An award sold by bidding ─────────────────────────────────────────── */
 function BiddingCard({ a, isActive, onBid }: { a: Award; isActive: boolean; onBid: (a: Award) => void }) {
-  const [mine, setMine] = useState<string | null>(null);
-  useEffect(() => setMine(myBidOn(a.id)), [a.id]);
+  const mine = a.my_bid_id; // filled in when the visitor is logged in and has bid here
   const open = a.bid_state === "open";
   const closedText: Record<string, string> = {
     awaiting_payment: "Bidding closed. Waiting for the winning bidder to pay.",

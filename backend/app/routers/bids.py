@@ -3,22 +3,22 @@
 
 The rules live in ``app/services/auctions.py``. These routes let people:
 
-Public (bidders, no account needed)
+Bidders (registered members, must be logged in)
 - ``POST /awards/{award_id}/bids``   first bid → pay the 70% deposit
-- ``GET  /bids/{bid_id}?key=…``      see your bid (the bid page polls this)
-- ``POST /bids/{bid_id}/raise``      raise your bid (free)
+- ``GET  /bids/mine``                all my bids, newest first
+- ``GET  /bids/{bid_id}``            see my bid (the bid page polls this)
+- ``POST /bids/{bid_id}/raise``      raise my bid (free)
 - ``POST /bids/{bid_id}/pay``        winner pays the rest
 
-Each bid has a private key, returned once when the bid is made. Only someone
-with the key can see, raise or pay for that bid, so nobody can raise another
-person's bid using their email.
+Every bid belongs to the member who made it. Only that member can see, raise
+or pay for it, and each member can hold one bid per award. Their name, email
+and phone come from their account, so the campaign team knows who is bidding.
 
 Campaign team
 - ``GET  /awards/{award_id}/bids``             list bidders
 - ``POST /awards/{award_id}/bidding/decision`` offer to the runner-up, or void
 """
 
-import secrets
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -32,7 +32,6 @@ from app.schemas.award import (
     BidCreate,
     BidCreateResponse,
     BidDecision,
-    BidKey,
     BidOut,
     BidPayResponse,
     BidRaise,
@@ -44,7 +43,6 @@ from app.services.auctions import (
     confirm_bid_payment,
     decide,
     deposit_for,
-    hash_key,
     highest_bid,
     min_next_bid,
     naira,
@@ -64,14 +62,14 @@ def _not_found() -> HTTPException:
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Bid not found")
 
 
-async def _bid_with_key(conn, bid_id: str, key: str):
-    """Load a bid, or 404 if the id or key is wrong (same answer for both)."""
+async def _my_bid(conn, bid_id: str, user: dict):
+    """Load the member's own bid, or 404 (also for someone else's bid)."""
     try:
         UUID(bid_id)
     except ValueError:
         raise _not_found()
-    bid = await conn.fetchrow("SELECT * FROM award_bids WHERE id = $1", bid_id)
-    if bid is None or not secrets.compare_digest(bid["key_hash"], hash_key(key)):
+    bid = await conn.fetchrow("SELECT * FROM award_bids WHERE id = $1 AND user_id = $2", bid_id, user["id"])
+    if bid is None:
         raise _not_found()
     return bid
 
@@ -104,19 +102,20 @@ def _too_low(minimum: int) -> HTTPException:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Public: bidders
+# Bidders (members)
 # ─────────────────────────────────────────────────────────────────────────────
 
 @router.post(
     "/awards/{award_id}/bids",
     response_model=BidCreateResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Place a first bid and get the deposit payment link",
+    summary="Place a first bid and get the deposit payment link (members only)",
 )
-async def place_bid(award_id: str, body: BidCreate, conn: DbConn) -> BidCreateResponse:
+async def place_bid(award_id: str, body: BidCreate, conn: DbConn, current_user: CurrentUser) -> BidCreateResponse:
     amount = _kobo(body.amount_naira)
-    email = str(body.bidder_email).lower()
-    key = secrets.token_urlsafe(24)
+    user_id = current_user["id"]
+    name, email = current_user["full_name"], current_user["email"].lower()
+    phone = body.bidder_phone or current_user.get("phone")
     bid_id = str(uuid4())
     tx_ref = f"{DEPOSIT_PREFIX}{uuid4().hex[:20].upper()}"
 
@@ -127,27 +126,27 @@ async def place_bid(award_id: str, body: BidCreate, conn: DbConn) -> BidCreateRe
         if amount < minimum:
             raise _too_low(minimum)
         mine = await conn.fetchval(
-            "SELECT 1 FROM award_bids WHERE award_id = $1 AND lower(bidder_email) = $2 AND deposit_status = 'paid'",
-            award_id, email,
+            "SELECT 1 FROM award_bids WHERE award_id = $1 AND user_id = $2 AND deposit_status = 'paid'",
+            award_id, user_id,
         )
         if mine:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="You already have a bid on this award. Open your bid link to raise it.",
+                detail="You already have a bid on this award. Open “My bids” to raise it.",
             )
-        # An earlier unpaid attempt by the same person is replaced by this one.
+        # An earlier unpaid attempt by the same member is replaced by this one.
         await conn.execute(
-            "UPDATE award_bids SET deposit_status = 'failed' WHERE award_id = $1 AND lower(bidder_email) = $2 AND deposit_status = 'pending'",
-            award_id, email,
+            "UPDATE award_bids SET deposit_status = 'failed' WHERE award_id = $1 AND user_id = $2 AND deposit_status = 'pending'",
+            award_id, user_id,
         )
         deposit = deposit_for(amount)
         await conn.execute(
             """
-            INSERT INTO award_bids (id, award_id, campaign_id, key_hash, bidder_name, bidder_email, bidder_phone,
+            INSERT INTO award_bids (id, award_id, campaign_id, user_id, bidder_name, bidder_email, bidder_phone,
                                     winner_name, amount_kobo, deposit_kobo, deposit_tx_ref)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             """,
-            bid_id, award_id, award["campaign_id"], hash_key(key), body.bidder_name, email, body.bidder_phone,
+            bid_id, award_id, award["campaign_id"], user_id, name, email, phone,
             body.winner_name, amount, deposit, tx_ref,
         )
 
@@ -156,8 +155,8 @@ async def place_bid(award_id: str, body: BidCreate, conn: DbConn) -> BidCreateRe
             tx_ref=tx_ref,
             amount_naira=deposit / 100,
             customer_email=email,
-            customer_name=body.bidder_name,
-            customer_phone=body.bidder_phone,
+            customer_name=name,
+            customer_phone=phone,
             description=f"70% deposit: {naira(amount)} bid on {award['title']}",
             redirect_path=f"/bid/{bid_id}",
             cancel_path=f"/c/{award['campaign_id']}",
@@ -172,19 +171,31 @@ async def place_bid(award_id: str, body: BidCreate, conn: DbConn) -> BidCreateRe
         )
 
     return BidCreateResponse(
-        bid_id=bid_id, key=key, payment_link=link,
+        bid_id=bid_id, payment_link=link,
         deposit_naira=Decimal(deposit) / 100, amount_naira=Decimal(amount) / 100,
     )
 
 
-@router.get("/bids/{bid_id}", response_model=BidOut, summary="Your bid (needs your private key)")
+@router.get("/bids/mine", response_model=list[BidOut], summary="All my bids (members)")
+async def my_bids(conn: DbConn, current_user: CurrentUser) -> list[BidOut]:
+    ids = await conn.fetch(
+        """
+        SELECT id FROM award_bids WHERE user_id = $1 AND deposit_status <> 'failed'
+        ORDER BY created_at DESC LIMIT 100
+        """,
+        current_user["id"],
+    )
+    return [await _bid_out(conn, str(r["id"])) for r in ids]
+
+
+@router.get("/bids/{bid_id}", response_model=BidOut, summary="My bid (only its owner can see it)")
 async def get_bid(
     bid_id: str,
     conn: DbConn,
-    key: str = Query(..., min_length=10, max_length=100),
+    current_user: CurrentUser,
     tx_ref: str | None = Query(None, description="Reference from the payment return URL"),
 ) -> BidOut:
-    bid = await _bid_with_key(conn, bid_id, key)
+    bid = await _my_bid(conn, bid_id, current_user)
 
     # Backup for a late webhook: ask Bachs whether a pending payment went through.
     for ref, stored, pending in (
@@ -206,9 +217,9 @@ async def get_bid(
     return await _bid_out(conn, bid_id)
 
 
-@router.post("/bids/{bid_id}/raise", response_model=BidOut, summary="Raise your bid (no extra payment)")
-async def raise_bid(bid_id: str, body: BidRaise, conn: DbConn) -> BidOut:
-    bid = await _bid_with_key(conn, bid_id, body.key)
+@router.post("/bids/{bid_id}/raise", response_model=BidOut, summary="Raise my bid (no extra payment)")
+async def raise_bid(bid_id: str, body: BidRaise, conn: DbConn, current_user: CurrentUser) -> BidOut:
+    bid = await _my_bid(conn, bid_id, current_user)
     amount = _kobo(body.amount_naira)
     async with conn.transaction():
         award = await _award_for_update(conn, bid["award_id"])
@@ -225,9 +236,9 @@ async def raise_bid(bid_id: str, body: BidRaise, conn: DbConn) -> BidOut:
     return await _bid_out(conn, bid_id)
 
 
-@router.post("/bids/{bid_id}/pay", response_model=BidPayResponse, summary="Winner: pay the rest of your bid")
-async def pay_balance(bid_id: str, body: BidKey, conn: DbConn) -> BidPayResponse:
-    bid = await _bid_with_key(conn, bid_id, body.key)
+@router.post("/bids/{bid_id}/pay", response_model=BidPayResponse, summary="Winner: pay the rest of my bid")
+async def pay_balance(bid_id: str, conn: DbConn, current_user: CurrentUser) -> BidPayResponse:
+    bid = await _my_bid(conn, bid_id, current_user)
     award = await conn.fetchrow("SELECT * FROM awards WHERE id = $1", bid["award_id"])
     if award["bid_state"] != "awaiting_payment" or award["offer_bid_id"] != bid["id"]:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="There's nothing for you to pay on this award")
@@ -302,6 +313,7 @@ async def _bid_out(conn, bid_id: str) -> BidOut:
         pay_by=row["pay_by"] if must_pay else None,
         bidding_ends_at=row["ends_at"],
         note=row["note"],
+        created_at=row["created_at"],
     )
 
 

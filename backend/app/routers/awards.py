@@ -3,6 +3,8 @@
 
 An award (e.g. "Tallest Guy in Class") has a fixed price. The first person to
 pay for it wins it, and the name they typed becomes the winner.
+Buyers must be logged in (registered members), so every purchase is tied to an
+account. Voters, by contrast, don't need one.
 (Awards marked ``is_bidding`` are sold by bidding instead; see ``bids.py``.)
 
 How double-buying is prevented:
@@ -29,6 +31,7 @@ from app.schemas.award import (
     AwardCreate,
     AwardOut,
     AwardPurchaseStatus,
+    MyAwardPurchase,
 )
 from app.routers.webhooks import confirm_award_payment
 from app.services.bachs import (
@@ -79,6 +82,7 @@ def _award_out(row) -> AwardOut:
         pay_by=row.get("pay_by"),
         runner_up_name=row.get("runner_up_name"),
         runner_up_naira=_naira_or_none(row.get("runner_up_kobo")),
+        my_bid_id=str(row["my_bid_id"]) if row.get("my_bid_id") else None,
     )
 
 
@@ -90,7 +94,11 @@ _AWARDS_SQL = """
            (SELECT count(*) FROM award_bids b
              WHERE b.award_id = a.id AND b.deposit_paid_at IS NOT NULL) AS bid_count,
            top.amount_kobo AS highest_kobo, top.winner_name AS leader_name,
-           nxt.amount_kobo AS runner_up_kobo, nxt.bidder_name AS runner_up_name
+           nxt.amount_kobo AS runner_up_kobo, nxt.bidder_name AS runner_up_name,
+           -- the logged-in member's own bid ($2 is NULL for visitors)
+           (SELECT b.id FROM award_bids b
+             WHERE b.award_id = a.id AND b.user_id = $2 AND b.deposit_status <> 'failed'
+             ORDER BY b.created_at DESC LIMIT 1) AS my_bid_id
     FROM awards a
     LEFT JOIN LATERAL (
         SELECT amount_kobo, winner_name FROM award_bids b
@@ -108,9 +116,12 @@ _AWARDS_SQL = """
 """
 
 
-async def list_awards_for(conn, campaign_id: str) -> list[AwardOut]:
-    """Awards of one campaign with live status (used by the campaign page)."""
-    rows = await conn.fetch(_AWARDS_SQL.format(where="a.campaign_id = $1"), campaign_id)
+async def list_awards_for(conn, campaign_id: str, user_id=None) -> list[AwardOut]:
+    """Awards of one campaign with live status (used by the campaign page).
+
+    ``user_id`` (the logged-in member, if any) fills in ``my_bid_id``.
+    """
+    rows = await conn.fetch(_AWARDS_SQL.format(where="a.campaign_id = $1"), campaign_id, user_id)
     return [_award_out(r) for r in rows]
 
 
@@ -155,10 +166,12 @@ async def create_award(campaign_id: str, body: AwardCreate, conn: DbConn, curren
     "/awards/{award_id}/buy",
     response_model=AwardBuyResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Reserve an award for 15 minutes and get a payment link",
+    summary="Reserve an award for 15 minutes and get a payment link (members only)",
 )
-async def buy_award(award_id: str, body: AwardBuyRequest, conn: DbConn) -> AwardBuyResponse:
+async def buy_award(award_id: str, body: AwardBuyRequest, conn: DbConn, current_user: CurrentUser) -> AwardBuyResponse:
     settings = get_settings()
+    buyer_name, buyer_email = current_user["full_name"], current_user["email"]
+    buyer_phone = body.buyer_phone or current_user.get("phone")
     tx_ref = f"{TX_PREFIX}{uuid4().hex[:20].upper()}"
     expires_at = datetime.now(tz=timezone.utc) + timedelta(minutes=HOLD_MINUTES)
 
@@ -214,11 +227,11 @@ async def buy_award(award_id: str, body: AwardBuyRequest, conn: DbConn) -> Award
         await conn.execute(
             """
             INSERT INTO award_purchases (
-                tx_ref, award_id, campaign_id, buyer_name, buyer_email, buyer_phone, winner_name,
+                tx_ref, award_id, campaign_id, user_id, buyer_name, buyer_email, buyer_phone, winner_name,
                 amount_kobo, platform_fee_kobo, organizer_amount_kobo, expires_at
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             """,
-            tx_ref, award_id, award["campaign_id"], body.buyer_name, str(body.buyer_email), body.buyer_phone,
+            tx_ref, award_id, award["campaign_id"], current_user["id"], buyer_name, buyer_email, buyer_phone,
             body.winner_name, amount_kobo, platform_fee_kobo, amount_kobo - platform_fee_kobo, expires_at,
         )
 
@@ -227,9 +240,9 @@ async def buy_award(award_id: str, body: AwardBuyRequest, conn: DbConn) -> Award
         link, checkout_id = await initiate_payment(
             tx_ref=tx_ref,
             amount_naira=amount_kobo / 100,
-            customer_email=str(body.buyer_email),
-            customer_name=body.buyer_name,
-            customer_phone=body.buyer_phone,
+            customer_email=buyer_email,
+            customer_name=buyer_name,
+            customer_phone=buyer_phone,
             description=f"Award: {award['title']} for {body.winner_name}",
             redirect_path="/award/callback",
             cancel_path=f"/c/{award['campaign_id']}",
@@ -256,6 +269,31 @@ async def buy_award(award_id: str, body: AwardBuyRequest, conn: DbConn) -> Award
         campaign_id=str(award["campaign_id"]),
         reserved_until=expires_at,
     )
+
+
+@router.get(
+    "/awards/purchases/mine",
+    response_model=list[MyAwardPurchase],
+    summary="Awards I bought at a fixed price (members)",
+)
+async def my_award_purchases(conn: DbConn, current_user: CurrentUser) -> list[MyAwardPurchase]:
+    rows = await conn.fetch(
+        """
+        SELECT p.*, a.title AS award_title, c.title AS campaign_title
+        FROM award_purchases p JOIN awards a ON a.id = p.award_id JOIN campaigns c ON c.id = p.campaign_id
+        WHERE p.user_id = $1
+        ORDER BY p.created_at DESC LIMIT 200
+        """,
+        current_user["id"],
+    )
+    return [
+        MyAwardPurchase(
+            tx_ref=r["tx_ref"], award_title=r["award_title"], campaign_id=str(r["campaign_id"]),
+            campaign_title=r["campaign_title"], winner_name=r["winner_name"],
+            amount_naira=Decimal(r["amount_kobo"]) / 100, status=r["status"], note=r["note"], created_at=r["created_at"],
+        )
+        for r in rows
+    ]
 
 
 @router.get(

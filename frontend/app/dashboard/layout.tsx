@@ -1,7 +1,7 @@
 // File: frontend/app/dashboard/layout.tsx
 "use client";
 
-import { Landmark, LayoutDashboard, LogOut, PlusCircle, User } from "lucide-react";
+import { Gavel, Landmark, LayoutDashboard, LogOut, PlusCircle, User } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
@@ -15,6 +15,7 @@ import { useTitle } from "@/lib/hooks";
 const NAV = [
   { href: "/dashboard", label: "Overview", short: "Overview", icon: LayoutDashboard },
   { href: "/dashboard/new", label: "New campaign", short: "New", icon: PlusCircle },
+  { href: "/dashboard/bids", label: "My bids & awards", short: "My bids", icon: Gavel },
   { href: "/dashboard/account", label: "Account", short: "Account", icon: User },
 ];
 // Only shown to the VotePay owner (emails in the backend's PLATFORM_ADMIN_EMAILS).
@@ -106,7 +107,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       {/* Mobile bottom tabs */}
       <nav
         className={`fixed inset-x-0 bottom-0 z-40 grid border-t border-line bg-white pb-[env(safe-area-inset-bottom)] lg:hidden ${
-          nav.length === 4 ? "grid-cols-4" : "grid-cols-3"
+          nav.length === 5 ? "grid-cols-5" : nav.length === 4 ? "grid-cols-4" : "grid-cols-3"
         }`}
       >
         {nav.map((n) => (
